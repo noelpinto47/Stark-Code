@@ -27,7 +27,9 @@ pub fn run() -> iced::Result {
 
     iced::application(state::AppState::default, update::update, view::view)
         .title("Stark Code")
-        .subscription(|_state| subscription::terminal_subscription())
+        .subscription(|state| {
+            subscription::terminal_subscription(state.workspace_root.clone())
+        })
         .window(window_settings)
         .font(include_bytes!("../../assets/fonts/SourceSans3-Regular.otf").as_slice())
         .font(include_bytes!("../../assets/fonts/SourceSans3-Semibold.otf").as_slice())
@@ -38,5 +40,9 @@ pub fn run() -> iced::Result {
 }
 
 fn app_theme(_state: &state::AppState) -> Theme {
-    Theme::Dark
+    let mut palette = Theme::Dark.palette();
+    palette.background = crate::theme::BG;
+    palette.text = crate::theme::TEXT;
+    palette.primary = crate::theme::ACCENT;
+    Theme::custom("Stark", palette)
 }

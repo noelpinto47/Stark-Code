@@ -65,7 +65,7 @@ impl Default for AppState {
             settings_search: String::new(),
             editor_font_size: 14,
             editor_word_wrap: true,
-            show_panel: true,
+            show_panel: false,
             active_panel: PanelTab::Terminal,
             file_tree: Vec::new(),
             show_file_menu: false,
@@ -81,5 +81,16 @@ impl Default for AppState {
             workspace_root: None,
             status_message: None,
         }
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppState;
+
+    #[test]
+    fn panel_starts_collapsed() {
+        assert!(!AppState::default().show_panel);
     }
 }

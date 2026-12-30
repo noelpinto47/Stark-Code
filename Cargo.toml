@@ -20,4 +20,5 @@ category = "Developer Tool"
 resources = [
     "assets/fonts/SourceSans3-LICENSE.md",
     "assets/fonts/SourceCodePro-LICENSE.md",
+    "assets/icons/lucide/LICENSE",
 ]

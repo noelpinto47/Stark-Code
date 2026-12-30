@@ -1,6 +1,11 @@
 use iced::{
     Background, Color, Element, Length, alignment,
-    widget::{Space, button, column, container, row, svg},
+    widget::{Space, button, column, container, row},
+};
+
+use crate::{
+    theme,
+    widgets::icons::{self, Icon},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,40 +25,16 @@ pub enum SidebarMessage {
 
 pub fn view(selected: SidebarItem) -> Element<'static, SidebarMessage> {
     let top_icons = column![
-        icon_button(
-            include_bytes!("../../assets/icons/sidebar/files.svg"),
-            SidebarItem::Files,
-            selected,
-        ),
-        icon_button(
-            include_bytes!("../../assets/icons/sidebar/git.svg"),
-            SidebarItem::Git,
-            selected,
-        ),
-        icon_button(
-            include_bytes!("../../assets/icons/sidebar/search.svg"),
-            SidebarItem::Search,
-            selected,
-        ),
-        icon_button(
-            include_bytes!("../../assets/icons/sidebar/debugger.svg"),
-            SidebarItem::Debugger,
-            selected,
-        ),
-        icon_button(
-            include_bytes!("../../assets/icons/sidebar/packages.svg"),
-            SidebarItem::Packages,
-            selected,
-        ),
+        icon_button(Icon::Files, SidebarItem::Files, selected),
+        icon_button(Icon::GitBranch, SidebarItem::Git, selected),
+        icon_button(Icon::Search, SidebarItem::Search, selected),
+        icon_button(Icon::Bug, SidebarItem::Debugger, selected),
+        icon_button(Icon::Package, SidebarItem::Packages, selected),
     ]
     .spacing(4.0)
     .align_x(alignment::Horizontal::Center);
 
-    let bottom_icon = icon_button(
-        include_bytes!("../../assets/icons/sidebar/settings.svg"),
-        SidebarItem::Settings,
-        selected,
-    );
+    let bottom_icon = icon_button(Icon::Settings, SidebarItem::Settings, selected);
 
     row![
         container(
@@ -82,17 +63,18 @@ pub fn view(selected: SidebarItem) -> Element<'static, SidebarMessage> {
 }
 
 fn icon_button(
-    icon_bytes: &'static [u8],
+    icon_name: Icon,
     item: SidebarItem,
     selected: SidebarItem,
 ) -> Element<'static, SidebarMessage> {
     let is_selected = item == selected;
 
-    let icon = svg(svg::Handle::from_memory(icon_bytes))
-        .width(Length::Fixed(18.0))
-        .height(Length::Fixed(18.0));
-
-    let button = button(icon)
+    let icon_color = if is_selected {
+        theme::ACCENT
+    } else {
+        theme::TEXT_MUTED
+    };
+    let button = button(icons::icon(icon_name, icon_color, 18.0))
         .width(Length::Fixed(38.0))
         .height(Length::Fixed(38.0))
         .padding(10.0)
@@ -103,16 +85,16 @@ fn icon_button(
             let bg = match status {
                 button::Status::Hovered => Some(Background::Color(Color::from_rgb8(43, 43, 47))),
                 button::Status::Pressed => Some(Background::Color(Color::from_rgb8(54, 54, 59))),
-                _ if is_selected => Some(Background::Color(Color::from_rgb8(37, 37, 41))),
+                _ if is_selected => Some(Background::Color(theme::BG)),
                 _ => None,
             };
 
             button::Style {
                 background: bg,
                 text_color: if is_selected {
-                    Color::from_rgb8(230, 230, 240)
+                    theme::TEXT
                 } else {
-                    Color::from_rgb8(122, 122, 138)
+                    theme::TEXT_MUTED
                 },
                 border: Border {
                     radius: 9.0.into(),
@@ -134,8 +116,7 @@ fn icon_button(
             .width(Length::Fixed(2.0))
             .height(Length::Fixed(24.0))
             .style(move |_theme| iced::widget::container::Style {
-                background: is_selected
-                    .then_some(Background::Color(Color::from_rgb8(48, 116, 210))),
+                background: is_selected.then_some(Background::Color(theme::ACCENT)),
                 ..Default::default()
             }),
         button,
@@ -149,7 +130,7 @@ fn sidebar_style(_theme: &iced::Theme) -> iced::widget::container::Style {
     use iced::{Background, Border, Color, Shadow};
 
     iced::widget::container::Style {
-        background: Some(Background::Color(Color::from_rgb8(24, 24, 26))),
+        background: Some(Background::Color(theme::SURFACE)),
         text_color: None,
         border: Border {
             radius: 0.0.into(),

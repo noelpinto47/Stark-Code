@@ -8,15 +8,16 @@ use crate::app::{
     message::Message,
     state::{AppState, SettingsSection},
 };
+use crate::theme;
+use crate::widgets::icons::{self, Icon};
 
 const SCRIM_BG: Color = Color::from_rgba8(0, 0, 0, 0.55);
-const MODAL_BG: Color = Color::from_rgb8(24, 24, 26);
-const CARD_BG: Color = Color::from_rgb8(31, 31, 34);
+const MODAL_BG: Color = theme::SURFACE;
+const CARD_BG: Color = theme::BG;
 const BORDER: Color = Color::from_rgb8(45, 45, 48);
-const MUTED: Color = Color::from_rgb8(143, 143, 151);
-const INPUT_BG: Color = Color::from_rgb8(35, 35, 38);
-const BLUE: Color = Color::from_rgb8(48, 116, 210);
-const TEXT: Color = Color::from_rgb8(224, 224, 229);
+const MUTED: Color = theme::TEXT_MUTED;
+const INPUT_BG: Color = theme::BG;
+const TEXT: Color = theme::TEXT;
 
 pub fn modal<'a>(base: impl Into<Element<'a, Message>>, app: &'a AppState) -> Element<'a, Message> {
     stack![
@@ -53,7 +54,7 @@ fn panel<'a>(app: &'a AppState) -> Element<'a, Message> {
         ]
         .spacing(4),
         container(
-            button(text("×").size(20))
+            button(icons::icon(Icon::X, MUTED, 16.0))
                 .on_press(Message::CloseSettings)
                 .padding([3, 8])
                 .style(quiet_button_style)
@@ -73,33 +74,33 @@ fn panel<'a>(app: &'a AppState) -> Element<'a, Message> {
                 width: 1.0,
                 radius: 8.0.into(),
                 color: if matches!(status, text_input::Status::Focused { .. }) {
-                    BLUE
+                    theme::ACCENT
                 } else {
                     BORDER
                 },
             },
             icon: MUTED,
-            placeholder: Color::from_rgb8(126, 126, 133),
+            placeholder: MUTED,
             value: TEXT,
-            selection: Color::from_rgb8(54, 116, 210),
+            selection: theme::ACCENT,
         });
 
     let left_nav = column![
         text("PREFERENCES").size(10).color(MUTED),
         nav_item(
-            "Aa",
+            Icon::Type,
             "Text Editor",
             SettingsSection::TextEditor,
             app.settings_section
         ),
         nav_item(
-            "◐",
+            Icon::Palette,
             "Appearance",
             SettingsSection::Appearance,
             app.settings_section
         ),
         nav_item(
-            "⌂",
+            Icon::FolderOpen,
             "Workspace",
             SettingsSection::Workspace,
             app.settings_section
@@ -255,7 +256,7 @@ fn matches_query(query: &str, title: &str, description: &str) -> bool {
 }
 
 fn nav_item(
-    icon: &'static str,
+    icon_name: Icon,
     label: &'static str,
     section: SettingsSection,
     selected: SettingsSection,
@@ -263,7 +264,11 @@ fn nav_item(
     let active = section == selected;
     button(
         row![
-            text(icon).size(13).color(if active { BLUE } else { MUTED }),
+            icons::icon(
+                icon_name,
+                if active { theme::ACCENT } else { MUTED },
+                16.0
+            ),
             text(label)
                 .size(13)
                 .color(if active { TEXT } else { MUTED }),
@@ -276,11 +281,7 @@ fn nav_item(
     .on_press(Message::SelectSettingsSection(section))
     .style(move |_theme, status| iced::widget::button::Style {
         background: (active || status == button::Status::Hovered).then_some(Background::Color(
-            if active {
-                Color::from_rgb8(37, 37, 41)
-            } else {
-                Color::from_rgb8(43, 43, 47)
-            },
+            if active { theme::BG } else { theme::SURFACE },
         )),
         text_color: TEXT,
         border: Border {
@@ -331,13 +332,13 @@ fn preference_card(
 
 fn font_size_control(size: u16) -> Element<'static, Message> {
     row![
-        control_button("−", Message::DecreaseEditorFontSize, false),
+        icon_control_button(Icon::Minus, Message::DecreaseEditorFontSize),
         container(text(format!("{size} px")).size(12).color(TEXT))
             .width(Length::Fixed(60.0))
             .padding([8, 10])
             .center_x(Length::Fill)
             .style(input_style),
-        control_button("+", Message::IncreaseEditorFontSize, false),
+        icon_control_button(Icon::Plus, Message::IncreaseEditorFontSize),
     ]
     .spacing(6)
     .align_y(alignment::Vertical::Center)
@@ -358,7 +359,7 @@ fn theme_preview() -> Element<'static, Message> {
             .width(Length::Fixed(14.0))
             .height(Length::Fixed(14.0))
             .style(|_theme| iced::widget::container::Style {
-                background: Some(Background::Color(Color::from_rgb8(37, 37, 41))),
+                background: Some(Background::Color(theme::SURFACE)),
                 border: Border {
                     width: 1.0,
                     radius: 4.0.into(),
@@ -367,20 +368,16 @@ fn theme_preview() -> Element<'static, Message> {
                 ..Default::default()
             }),
         text("Dark").size(12).color(TEXT),
-        container(
-            text("Current")
-                .size(10)
-                .color(Color::from_rgb8(126, 170, 230))
-        )
-        .padding([4, 7])
-        .style(|_theme| iced::widget::container::Style {
-            background: Some(Background::Color(Color::from_rgb8(37, 37, 41))),
-            border: Border {
-                radius: 5.0.into(),
-                ..Border::default()
-            },
-            ..Default::default()
-        }),
+        container(text("Current").size(10).color(theme::ACCENT))
+            .padding([4, 7])
+            .style(|_theme| iced::widget::container::Style {
+                background: Some(Background::Color(theme::BG)),
+                border: Border {
+                    radius: 5.0.into(),
+                    ..Border::default()
+                },
+                ..Default::default()
+            }),
     ]
     .spacing(8)
     .align_y(alignment::Vertical::Center)
@@ -395,7 +392,7 @@ fn control_button(
     button(
         text(label)
             .size(12)
-            .color(if accent { Color::WHITE } else { TEXT }),
+            .color(if accent { theme::BG } else { TEXT }),
     )
     .on_press(message)
     .padding([7, 11])
@@ -403,12 +400,12 @@ fn control_button(
         background: Some(
             if accent {
                 if status == button::Status::Hovered {
-                    Color::from_rgb8(62, 128, 218)
+                    theme::ACCENT
                 } else {
-                    BLUE
+                    theme::ACCENT
                 }
             } else if status == button::Status::Hovered {
-                Color::from_rgb8(43, 43, 47)
+                theme::SURFACE
             } else {
                 INPUT_BG
             }
@@ -418,11 +415,35 @@ fn control_button(
         border: Border {
             width: 1.0,
             radius: 6.0.into(),
-            color: if accent { BLUE } else { BORDER },
+            color: if accent { theme::ACCENT } else { BORDER },
         },
         shadow: Shadow::default(),
         snap: false,
     })
+}
+
+fn icon_control_button(
+    icon_name: Icon,
+    message: Message,
+) -> iced::widget::Button<'static, Message> {
+    button(icons::icon(icon_name, TEXT, 14.0))
+        .on_press(message)
+        .padding([7, 10])
+        .style(|_theme, status| iced::widget::button::Style {
+            background: Some(Background::Color(if status == button::Status::Hovered {
+                theme::SURFACE
+            } else {
+                INPUT_BG
+            })),
+            text_color: TEXT,
+            border: Border {
+                width: 1.0,
+                radius: 6.0.into(),
+                color: BORDER,
+            },
+            shadow: Shadow::default(),
+            snap: false,
+        })
 }
 
 fn input_style(_theme: &iced::Theme) -> iced::widget::container::Style {
@@ -441,9 +462,8 @@ fn input_style(_theme: &iced::Theme) -> iced::widget::container::Style {
 
 fn quiet_button_style(_theme: &iced::Theme, status: button::Status) -> iced::widget::button::Style {
     iced::widget::button::Style {
-        background: (status == button::Status::Hovered)
-            .then_some(Background::Color(Color::from_rgb8(43, 43, 47))),
-        text_color: Color::from_rgb8(190, 190, 200),
+        background: (status == button::Status::Hovered).then_some(Background::Color(theme::BG)),
+        text_color: MUTED,
         border: Border {
             width: 0.0,
             radius: 8.0.into(),

@@ -10,19 +10,20 @@ use iced_highlighter::Highlighter;
 use crate::{
     app::message::Message,
     app::state::AppState,
+    theme,
     views::{panels::main_panel, settings},
+    widgets::icons::{self, Icon},
     widgets::{extended_sidebar, menu_bar, sidebar, status_bar},
 };
 
-const CHROME_BG: Color = Color::from_rgb8(24, 24, 26);
-const EDITOR_BG: Color = Color::from_rgb8(30, 30, 30);
-const TABBAR_BG: Color = Color::from_rgb8(25, 25, 27);
-const TAB_ACTIVE_BG: Color = Color::from_rgb8(33, 33, 36);
-const TAB_INACTIVE_BG: Color = Color::from_rgb8(25, 25, 27);
-const TAB_BORDER_BLUE: Color = Color::from_rgb8(54, 126, 220);
-const TEXT_PRIMARY: Color = Color::from_rgb8(224, 224, 229);
-const TEXT_MUTED: Color = Color::from_rgb8(143, 143, 151);
-const BLUE: Color = Color::from_rgb8(48, 116, 210);
+const CHROME_BG: Color = theme::SURFACE;
+const EDITOR_BG: Color = theme::BG;
+const TABBAR_BG: Color = theme::SURFACE;
+const TAB_ACTIVE_BG: Color = theme::SURFACE;
+const TAB_INACTIVE_BG: Color = theme::BG;
+const TAB_BORDER_ACCENT: Color = theme::ACCENT;
+const TEXT_PRIMARY: Color = theme::TEXT;
+const TEXT_MUTED: Color = theme::TEXT_MUTED;
 
 pub fn view(app: &AppState) -> Element<'_, Message> {
     let main_area = if app.sidebar_open {
@@ -116,12 +117,12 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
             .width(Length::Fill)
             .height(Length::Fill),
         tab_navigation_button(
-            "‹",
+            Icon::ChevronLeft,
             app.active_tab_index.saturating_sub(1),
             !app.open_tabs.is_empty(),
         ),
         tab_navigation_button(
-            "›",
+            Icon::ChevronRight,
             (app.active_tab_index + 1).min(app.open_tabs.len().saturating_sub(1)),
             !app.open_tabs.is_empty(),
         ),
@@ -132,7 +133,7 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
                 background: Some(Background::Color(Color::from_rgb8(57, 57, 61))),
                 ..Default::default()
             }),
-        small_action("+", Message::NewFile),
+        small_action(Icon::FilePlus, Message::NewFile),
     ]
     .align_y(alignment::Vertical::Center)
     .spacing(6)
@@ -172,9 +173,9 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
             .style(|_theme, _status| iced::widget::text_editor::Style {
                 background: Background::Color(EDITOR_BG),
                 border: Border::default(),
-                placeholder: Color::from_rgb8(100, 100, 106),
-                value: Color::from_rgb8(226, 226, 230),
-                selection: Color::from_rgb8(49, 100, 165),
+                placeholder: TEXT_MUTED,
+                value: TEXT_PRIMARY,
+                selection: theme::ACCENT,
             })
             .into()
     };
@@ -223,7 +224,7 @@ fn breadcrumbs(app: &AppState) -> Element<'_, Message> {
     let active_tab = app.open_tabs.get(app.active_tab_index);
     let mut crumbs = row![
         text(root).size(12).color(TEXT_MUTED),
-        text("›").size(12).color(Color::from_rgb8(93, 93, 100)),
+        icons::icon(Icon::ChevronRight, TEXT_MUTED, 13.0),
     ]
     .spacing(7)
     .align_y(alignment::Vertical::Center);
@@ -241,7 +242,7 @@ fn breadcrumbs(app: &AppState) -> Element<'_, Message> {
                                 .size(12)
                                 .color(TEXT_MUTED),
                         )
-                        .push(text("›").size(12).color(Color::from_rgb8(93, 93, 100)));
+                        .push(icons::icon(Icon::ChevronRight, TEXT_MUTED, 13.0));
                 }
             }
         }
@@ -250,31 +251,19 @@ fn breadcrumbs(app: &AppState) -> Element<'_, Message> {
     let filename = active_tab
         .map(|tab| tab.label.as_str())
         .unwrap_or("Welcome");
-    let java_file = filename.ends_with(".java");
     let file_crumb = row![
-        text(if java_file { "☕" } else { tab_icon(filename) })
-            .size(12)
-            .color(tab_icon_color(filename)),
+        icons::icon(
+            icons::file_icon(filename),
+            tab_icon_color(filename),
+            14.0
+        ),
         text(filename).size(12).color(TEXT_PRIMARY),
     ]
     .spacing(6)
     .align_y(alignment::Vertical::Center);
     crumbs = crumbs.push(file_crumb);
 
-    let symbol = if java_file {
-        "›  Java source"
-    } else if active_tab.is_some() {
-        "›  Document"
-    } else {
-        "Java  •  Source highlighting"
-    };
-
-    container(row![
-        crumbs,
-        Space::new().width(Length::Fill),
-        text(symbol).size(11).color(Color::from_rgb8(121, 121, 128)),
-        Space::new().width(Length::Fixed(10.0)),
-    ])
+    container(crumbs)
     .width(Length::Fill)
     .height(Length::Fixed(30.0))
     .padding([0, 16])
@@ -301,20 +290,18 @@ fn welcome_editor() -> Element<'static, Message> {
 
     let quick_start = container(
         column![
-            text("QUICK START")
-                .size(10)
-                .color(Color::from_rgb8(130, 130, 138)),
-            row![
-                quick_start_item("☕", "Java", "Create a class and get coding"),
-                quick_start_item("⌘", "Open a workspace", "Browse and edit project files"),
-            ]
-            .spacing(26),
+            text("Open a workspace").size(10).color(TEXT_MUTED),
+            quick_start_item(
+                Icon::FolderOpen,
+                "Open a workspace",
+                "Browse and edit project files"
+            ),
         ]
         .spacing(14),
     )
     .padding([16, 18])
     .style(|_theme| iced::widget::container::Style {
-        background: Some(Background::Color(Color::from_rgb8(34, 34, 37))),
+        background: Some(Background::Color(theme::SURFACE)),
         border: Border {
             width: 1.0,
             radius: 9.0.into(),
@@ -324,20 +311,18 @@ fn welcome_editor() -> Element<'static, Message> {
     });
 
     let content = column![
-        container(text("S").size(22).color(Color::WHITE))
+        container(text("S").size(22).color(theme::BG))
             .padding([8, 15])
             .style(|_theme| iced::widget::container::Style {
-                background: Some(Background::Color(BLUE)),
+                background: Some(Background::Color(theme::ACCENT)),
                 border: Border {
                     radius: 12.0.into(),
                     ..Border::default()
                 },
                 ..Default::default()
             }),
-        text("Welcome to Stark Code")
-            .size(24)
-            .color(Color::from_rgb8(231, 231, 235)),
-        text("A focused workspace for building your next idea.")
+        text("Welcome to Stark Code").size(24).color(TEXT_PRIMARY),
+        text("Write Java like you always do. Stark Code shows you how the logic connects.")
             .size(13)
             .color(TEXT_MUTED),
         actions,
@@ -355,12 +340,12 @@ fn welcome_editor() -> Element<'static, Message> {
 }
 
 fn quick_start_item<'a>(
-    icon: &'a str,
+    icon_name: Icon,
     title: &'a str,
     description: &'a str,
 ) -> Element<'a, Message> {
     row![
-        text(icon).size(16).color(Color::from_rgb8(225, 160, 101)),
+        icons::icon(icon_name, theme::ACCENT, 16.0),
         column![
             text(title).size(12).color(TEXT_PRIMARY),
             text(description).size(11).color(TEXT_MUTED),
@@ -377,30 +362,30 @@ fn welcome_action(
     message: Message,
     emphasized: bool,
 ) -> iced::widget::Button<'static, Message> {
-    button(text(label).size(12).color(if emphasized {
-        Color::WHITE
-    } else {
-        TEXT_PRIMARY
-    }))
+    button(
+        text(label)
+            .size(12)
+            .color(if emphasized { theme::BG } else { TEXT_PRIMARY }),
+    )
     .on_press(message)
     .padding([8, 12])
     .style(move |_theme, status| iced::widget::button::Style {
         background: if emphasized {
             Some(Background::Color(if status == button::Status::Hovered {
-                Color::from_rgb8(63, 132, 224)
+                theme::ACCENT
             } else {
-                BLUE
+                theme::ACCENT
             }))
         } else {
             (status == button::Status::Hovered)
                 .then_some(Background::Color(Color::from_rgb8(47, 47, 51)))
         },
-        text_color: TEXT_PRIMARY,
+        text_color: if emphasized { theme::BG } else { TEXT_PRIMARY },
         border: Border {
             width: 1.0,
             radius: 5.0.into(),
             color: if emphasized {
-                BLUE
+                theme::ACCENT
             } else {
                 Color::from_rgb8(62, 62, 66)
             },
@@ -411,15 +396,19 @@ fn welcome_action(
 }
 
 fn tab_navigation_button(
-    label: &'static str,
+    icon_name: Icon,
     index: usize,
     enabled: bool,
 ) -> iced::widget::Button<'static, Message> {
-    button(text(label).size(17).color(if enabled {
-        Color::from_rgb8(179, 179, 185)
-    } else {
-        Color::from_rgb8(90, 90, 96)
-    }))
+    button(icons::icon(
+        icon_name,
+        if enabled {
+            TEXT_PRIMARY
+        } else {
+            TEXT_MUTED
+        },
+        15.0,
+    ))
     .on_press(Message::SwitchTab(index))
     .padding([3, 7])
     .style(|_theme, status| iced::widget::button::Style {
@@ -435,8 +424,8 @@ fn tab_navigation_button(
     })
 }
 
-fn small_action(label: &'static str, message: Message) -> iced::widget::Button<'static, Message> {
-    button(text(label).size(17).color(Color::from_rgb8(185, 185, 192)))
+fn small_action(icon_name: Icon, message: Message) -> iced::widget::Button<'static, Message> {
+    button(icons::icon(icon_name, TEXT_MUTED, 15.0))
         .on_press(message)
         .padding([3, 7])
         .style(|_theme, status| iced::widget::button::Style {
@@ -458,16 +447,19 @@ fn dynamic_tab<'a>(
     index: usize,
     active: bool,
 ) -> Element<'a, Message> {
-    let select = button(
-        row![
-            text(tab_icon(title)).size(12).color(tab_icon_color(title)),
-            text(format!("{title}{}", if dirty { " •" } else { "" }))
-                .size(12)
-                .color(if active { TEXT_PRIMARY } else { TEXT_MUTED }),
-        ]
-        .spacing(8)
-        .align_y(alignment::Vertical::Center),
-    )
+    let mut tab_contents = row![
+        icons::icon(icons::file_icon(title), tab_icon_color(title), 14.0),
+        text(title)
+            .size(12)
+            .color(if active { TEXT_PRIMARY } else { TEXT_MUTED }),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center);
+    if dirty {
+        tab_contents = tab_contents.push(icons::icon(Icon::CircleDot, theme::ACCENT, 8.0));
+    }
+
+    let select = button(tab_contents)
     .width(Length::Fill)
     .height(Length::Fill)
     .on_press(Message::SwitchTab(index))
@@ -481,7 +473,7 @@ fn dynamic_tab<'a>(
         snap: false,
     });
 
-    let close = button(text("×").size(15).color(Color::from_rgb8(142, 142, 149)))
+    let close = button(icons::icon(Icon::X, TEXT_MUTED, 13.0))
         .on_press(Message::CloseTab(index))
         .padding([2, 6])
         .style(|_theme, status| iced::widget::button::Style {
@@ -514,7 +506,7 @@ fn dynamic_tab<'a>(
             width: if active { 1.0 } else { 0.0 },
             radius: 5.0.into(),
             color: if active {
-                TAB_BORDER_BLUE
+                TAB_BORDER_ACCENT
             } else {
                 Color::TRANSPARENT
             },
@@ -522,24 +514,6 @@ fn dynamic_tab<'a>(
         ..Default::default()
     })
     .into()
-}
-
-fn tab_icon(title: &str) -> &'static str {
-    match title
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "java" => "☕",
-        "rs" => "◆",
-        "html" | "htm" => "<>",
-        "css" => "#",
-        "js" => "JS",
-        "json" => "{}",
-        _ => "·",
-    }
 }
 
 fn tab_icon_color(title: &str) -> Color {

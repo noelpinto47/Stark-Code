@@ -8,14 +8,16 @@ use crate::{
         message::Message,
         state::{AppState, PanelTab},
     },
+    theme,
+    widgets::icons::{self, Icon},
     views::panels::terminal,
 };
 
-const PANEL_BG: Color = Color::from_rgb8(30, 30, 30);
-const PANEL_HEADER_BG: Color = Color::from_rgb8(29, 29, 31);
+const PANEL_BG: Color = theme::SURFACE;
+const PANEL_HEADER_BG: Color = theme::SURFACE;
 const PANEL_BORDER: Color = Color::from_rgb8(50, 50, 53);
-const TEXT_MUTED: Color = Color::from_rgb8(148, 148, 154);
-const TEXT_ACTIVE: Color = Color::from_rgb8(224, 224, 229);
+const TEXT_MUTED: Color = theme::TEXT_MUTED;
+const TEXT_ACTIVE: Color = theme::TEXT;
 
 pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
     let tabs = row![
@@ -47,28 +49,28 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
     let body: iced::Element<'_, Message> = match app.active_panel {
         PanelTab::Terminal => terminal::view(app).into(),
         PanelTab::Problems => empty_state(
-            "✓",
+            Icon::CircleCheck,
             "No problems detected",
             "Diagnostics for the active file will appear here.",
             Color::from_rgb8(105, 179, 127),
         ),
         PanelTab::Output => empty_state(
-            "›_",
+            Icon::FileText,
             "Output is ready",
             "Build and task output will appear here.",
-            Color::from_rgb8(114, 161, 218),
+            theme::ACCENT,
         ),
         PanelTab::DebugConsole => empty_state(
-            "●",
+            Icon::Bug,
             "Debug console is idle",
             "Start a debug session to inspect program output.",
-            Color::from_rgb8(180, 151, 213),
+            theme::ACCENT,
         ),
         PanelTab::Ports => empty_state(
-            "⇄",
+            Icon::ArrowLeftRight,
             "No forwarded ports",
             "Forwarded workspace ports will be listed here.",
-            Color::from_rgb8(114, 161, 218),
+            theme::ACCENT,
         ),
     };
 
@@ -88,27 +90,48 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
 
 fn tab<'a>(label: &'a str, tab: PanelTab, active: PanelTab) -> iced::widget::Button<'a, Message> {
     let tab_width = match tab {
-        PanelTab::Problems => 82.0,
-        PanelTab::Output => 68.0,
-        PanelTab::DebugConsole => 102.0,
-        PanelTab::Terminal => 76.0,
-        PanelTab::Ports => 60.0,
+        PanelTab::Problems => 104.0,
+        PanelTab::Output => 88.0,
+        PanelTab::DebugConsole => 124.0,
+        PanelTab::Terminal => 95.0,
+        PanelTab::Ports => 82.0,
+    };
+    let icon_name = match tab {
+        PanelTab::Problems => Icon::CircleCheck,
+        PanelTab::Output => Icon::FileText,
+        PanelTab::DebugConsole => Icon::Bug,
+        PanelTab::Terminal => Icon::Terminal,
+        PanelTab::Ports => Icon::ArrowLeftRight,
     };
 
     button(
         iced::widget::column![
-            container(text(label).size(11).color(if tab == active {
-                TEXT_ACTIVE
-            } else {
-                TEXT_MUTED
-            }))
+            container(
+                row![
+                    icons::icon(
+                        icon_name,
+                        if tab == active {
+                            theme::ACCENT
+                        } else {
+                            TEXT_MUTED
+                        },
+                        13.0
+                    ),
+                    text(label).size(11).color(if tab == active {
+                        TEXT_ACTIVE
+                    } else {
+                        TEXT_MUTED
+                    }),
+                ]
+                .spacing(6)
+                .align_y(alignment::Vertical::Center),
+            )
             .height(Length::Fill)
             .center_y(Length::Fill),
             container(Space::new().width(Length::Fill))
                 .height(Length::Fixed(2.0))
                 .style(move |_theme| iced::widget::container::Style {
-                    background: (tab == active)
-                        .then_some(Background::Color(Color::from_rgb8(65, 135, 223))),
+                    background: (tab == active).then_some(Background::Color(theme::ACCENT)),
                     ..Default::default()
                 }),
         ]
@@ -134,7 +157,7 @@ fn tab<'a>(label: &'a str, tab: PanelTab, active: PanelTab) -> iced::widget::But
 }
 
 fn close_button<'a>() -> iced::widget::Button<'a, Message> {
-    button(text("×").size(17).color(TEXT_MUTED))
+    button(icons::icon(Icon::X, TEXT_MUTED, 14.0))
         .on_press(Message::ClosePanel)
         .padding([2, 6])
         .style(|_theme, status| iced::widget::button::Style {
@@ -151,14 +174,14 @@ fn close_button<'a>() -> iced::widget::Button<'a, Message> {
 }
 
 fn empty_state<'a>(
-    icon: &'a str,
+    icon_name: Icon,
     title: &'a str,
     detail: &'a str,
     icon_color: Color,
 ) -> iced::Element<'a, Message> {
     container(
         row![
-            text(icon).size(14).color(icon_color),
+            icons::icon(icon_name, icon_color, 18.0),
             iced::widget::column![
                 text(title).size(12).color(TEXT_ACTIVE),
                 text(detail).size(11).color(TEXT_MUTED),

@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use crate::{
     app::{message::Message, state::AppState},
     models::file_tree::FileNode,
+    theme,
     widgets::file_explorer,
     widgets::sidebar::{SidebarItem, SidebarMessage},
 };
 
-const PANEL_BG: Color = Color::from_rgb8(27, 27, 29);
+const PANEL_BG: Color = theme::SURFACE;
 const PANEL_BORDER: Color = Color::from_rgb8(45, 45, 48);
 const PANEL_WIDTH: f32 = 184.0;
 const PANEL_HEADER_HEIGHT: f32 = 36.0;
@@ -81,23 +82,23 @@ fn search_panel(app: &AppState) -> Element<'_, Message> {
         .size(12)
         .padding([8, 10])
         .style(|_theme, _status| iced::widget::text_input::Style {
-            background: Background::Color(Color::from_rgb8(35, 35, 38)),
+            background: Background::Color(theme::BG),
             border: Border {
                 width: 1.0,
                 radius: 5.0.into(),
                 color: Color::from_rgb8(61, 61, 66),
             },
-            icon: Color::from_rgb8(150, 150, 156),
-            placeholder: Color::from_rgb8(126, 126, 133),
-            value: Color::from_rgb8(224, 224, 229),
-            selection: Color::from_rgb8(54, 116, 210),
+            icon: theme::TEXT_MUTED,
+            placeholder: theme::TEXT_MUTED,
+            value: theme::TEXT,
+            selection: theme::ACCENT,
         });
 
     let body: Element<'_, Message> = if app.workspace_root.is_none() {
         column![
             text("Choose a workspace to search its files.")
                 .size(12)
-                .color(Color::from_rgb8(148, 148, 155)),
+                .color(theme::TEXT_MUTED),
             action_button("Open Folder", Message::OpenFolderClicked),
         ]
         .spacing(10)
@@ -105,7 +106,7 @@ fn search_panel(app: &AppState) -> Element<'_, Message> {
     } else if app.search_query.trim().is_empty() {
         text("Search matches file names in this workspace.")
             .size(11)
-            .color(Color::from_rgb8(132, 132, 139))
+            .color(theme::TEXT_MUTED)
             .into()
     } else {
         let query = app.search_query.trim().to_lowercase();
@@ -114,7 +115,7 @@ fn search_panel(app: &AppState) -> Element<'_, Message> {
         if matches.is_empty() {
             text("No matching files.")
                 .size(12)
-                .color(Color::from_rgb8(148, 148, 155))
+                .color(theme::TEXT_MUTED)
                 .into()
         } else {
             let rows: Vec<Element<'_, Message>> = matches
@@ -129,10 +130,8 @@ fn search_panel(app: &AppState) -> Element<'_, Message> {
                         .to_string();
                     button(
                         column![
-                            text(name).size(12).color(Color::from_rgb8(221, 221, 226)),
-                            text(display_path)
-                                .size(10)
-                                .color(Color::from_rgb8(130, 130, 137)),
+                            text(name).size(12).color(theme::TEXT),
+                            text(display_path).size(10).color(theme::TEXT_MUTED),
                         ]
                         .spacing(3),
                     )
@@ -142,7 +141,7 @@ fn search_panel(app: &AppState) -> Element<'_, Message> {
                     .style(|_theme, status| iced::widget::button::Style {
                         background: (status == button::Status::Hovered)
                             .then_some(Background::Color(Color::from_rgb8(43, 43, 46))),
-                        text_color: Color::from_rgb8(221, 221, 226),
+                        text_color: theme::TEXT,
                         border: Border {
                             radius: 4.0.into(),
                             ..Border::default()
@@ -186,16 +185,12 @@ fn collect_matches<'a>(
 }
 
 fn action_button(label: &'static str, message: Message) -> iced::widget::Button<'static, Message> {
-    button(text(label).size(12).color(Color::WHITE))
+    button(text(label).size(12).color(theme::BG))
         .on_press(message)
         .padding([7, 10])
-        .style(|_theme, status| iced::widget::button::Style {
-            background: Some(Background::Color(if status == button::Status::Hovered {
-                Color::from_rgb8(62, 128, 218)
-            } else {
-                Color::from_rgb8(48, 116, 210)
-            })),
-            text_color: Color::WHITE,
+        .style(|_theme, _status| iced::widget::button::Style {
+            background: Some(Background::Color(theme::ACCENT)),
+            text_color: theme::BG,
             border: Border {
                 radius: 5.0.into(),
                 ..Border::default()
@@ -214,16 +209,12 @@ fn tool_panel<'a>(
 ) -> Element<'a, Message> {
     let heading = section_heading(section);
 
-    let action_button = button(text(action).size(12).color(Color::WHITE))
+    let action_button = button(text(action).size(12).color(theme::BG))
         .on_press(message)
         .padding([7, 10])
-        .style(|_theme, status| iced::widget::button::Style {
-            background: Some(Background::Color(if status == button::Status::Hovered {
-                Color::from_rgb8(62, 128, 218)
-            } else {
-                Color::from_rgb8(48, 116, 210)
-            })),
-            text_color: Color::WHITE,
+        .style(|_theme, _status| iced::widget::button::Style {
+            background: Some(Background::Color(theme::ACCENT)),
+            text_color: theme::BG,
             border: Border {
                 radius: 5.0.into(),
                 ..Border::default()
@@ -233,13 +224,9 @@ fn tool_panel<'a>(
         });
 
     let content = column![
-        text("STARK CODE")
-            .size(10)
-            .color(Color::from_rgb8(113, 170, 234)),
-        text(title).size(16).color(Color::from_rgb8(224, 224, 229)),
-        text(description)
-            .size(12)
-            .color(Color::from_rgb8(148, 148, 155)),
+        text("STARK CODE").size(10).color(theme::ACCENT),
+        text(title).size(16).color(theme::TEXT),
+        text(description).size(12).color(theme::TEXT_MUTED),
         action_button,
     ]
     .spacing(10)
@@ -252,7 +239,7 @@ fn tool_panel<'a>(
                 .width(Length::Fill)
                 .padding([16, PANEL_HORIZONTAL_PADDING])
                 .style(|_theme| iced::widget::container::Style {
-                    background: Some(Background::Color(Color::from_rgb8(31, 31, 34))),
+                    background: Some(Background::Color(theme::BG)),
                     border: Border {
                         width: 1.0,
                         radius: 8.0.into(),
@@ -271,9 +258,7 @@ fn tool_panel<'a>(
 fn section_heading<'a>(section: &'a str) -> iced::widget::Container<'a, Message> {
     container(
         row![
-            text(section)
-                .size(11)
-                .color(Color::from_rgb8(156, 156, 163)),
+            text(section).size(11).color(theme::TEXT_MUTED),
             Space::new().width(Length::Fill),
         ]
         .align_y(alignment::Vertical::Center),

@@ -7,16 +7,17 @@ use iced::{
 
 use crate::{
     app::{message::Message, state::AppState},
+    theme,
+    widgets::icons::{self, Icon},
     widgets::sidebar::{SidebarItem, SidebarMessage},
 };
 
-const TITLEBAR_BG: Color = Color::from_rgb8(24, 24, 26);
+const TITLEBAR_BG: Color = theme::SURFACE;
 const TITLEBAR_BORDER: Color = Color::from_rgb8(43, 43, 45);
-const MENU_TEXT: Color = Color::from_rgb8(190, 190, 196);
-const DROPDOWN_BG: Color = Color::from_rgb8(32, 32, 34);
+const MENU_TEXT: Color = theme::TEXT_MUTED;
+const DROPDOWN_BG: Color = theme::SURFACE;
 const DROPDOWN_BORDER: Color = Color::from_rgb8(54, 54, 57);
-const DROPDOWN_TEXT: Color = Color::from_rgb8(218, 218, 222);
-const BLUE: Color = Color::from_rgb8(48, 116, 210);
+const DROPDOWN_TEXT: Color = theme::TEXT;
 
 #[cfg(not(target_os = "macos"))]
 const CLOSE_COLOR: Color = Color::from_rgb8(255, 95, 87);
@@ -32,13 +33,14 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         .workspace_root
         .as_ref()
         .and_then(|path| path.file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Open Folder".to_string());
+        .map(|name| name.to_string_lossy().into_owned());
+    let workspace_label = workspace.as_deref().unwrap_or("Open Folder");
     let current_file = app
         .open_tabs
         .get(app.active_tab_index)
         .map(|tab| tab.label.as_str())
         .unwrap_or("Stark Code");
+    let breadcrumb = breadcrumb_text(workspace.as_deref(), current_file);
     let has_unsaved_changes = app
         .open_tabs
         .get(app.active_tab_index)
@@ -47,19 +49,17 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
     let traffic_lights = window_controls();
 
     let brand = row![
-        container(text("S").size(13).color(Color::WHITE))
+        container(text("S").size(13).color(theme::BG))
             .padding([3, 7])
             .style(|_theme| iced::widget::container::Style {
-                background: Some(Background::Color(BLUE)),
+                background: Some(Background::Color(theme::ACCENT)),
                 border: Border {
                     radius: 5.0.into(),
                     ..Border::default()
                 },
                 ..Default::default()
             }),
-        text("Stark Code")
-            .size(13)
-            .color(Color::from_rgb8(220, 220, 224)),
+        text("Stark Code").size(13).color(theme::TEXT),
     ]
     .spacing(8)
     .align_y(alignment::Vertical::Center);
@@ -68,12 +68,29 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         traffic_lights,
         brand,
         menu_button("File", app.show_file_menu),
-        button(text(format!("▣  {workspace}  ▾")).size(12).color(MENU_TEXT))
+        button(
+            row![
+                icons::icon(Icon::FolderOpen, MENU_TEXT, 14.0),
+                text(workspace_label.to_owned())
+                    .size(12)
+                    .color(MENU_TEXT),
+                icons::icon(Icon::ChevronDown, MENU_TEXT, 12.0),
+            ]
+            .spacing(6)
+            .align_y(alignment::Vertical::Center),
+        )
             .width(Length::Fixed(142.0))
             .padding([5, 9])
             .on_press(Message::OpenFolderClicked)
             .style(toolbar_button_style(false)),
-        button(text("+ Java").size(12).color(MENU_TEXT))
+        button(
+            row![
+                icons::icon(Icon::FilePlus, MENU_TEXT, 14.0),
+                text("Java").size(12).color(MENU_TEXT),
+            ]
+            .spacing(5)
+            .align_y(alignment::Vertical::Center),
+        )
             .padding([5, 9])
             .on_press(Message::NewJavaFile)
             .style(toolbar_button_style(false)),
@@ -83,9 +100,9 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
 
     let drag_region = mouse_area(
         container(
-            text(format!("{workspace} / {current_file}"))
+            text(breadcrumb)
                 .size(12)
-                .color(Color::from_rgb8(145, 145, 152)),
+                .color(theme::TEXT_MUTED),
         )
         .width(Length::Fill)
         .height(Length::Fill)
@@ -95,10 +112,10 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
     .on_press(Message::WindowDrag);
 
     let right = row![
-        toolbar_action("Open", Message::OpenFileClicked, false),
-        toolbar_action("Save", Message::Save, has_unsaved_changes),
-        toolbar_action("Terminal", Message::ToggleTerminal, false),
-        button(text("⚙").size(15).color(MENU_TEXT))
+        toolbar_action(Icon::File, "Open", Message::OpenFileClicked, false),
+        toolbar_action(Icon::Save, "Save", Message::Save, has_unsaved_changes),
+        toolbar_action(Icon::Terminal, "Terminal", Message::ToggleTerminal, false),
+        button(icons::icon(Icon::Settings, MENU_TEXT, 16.0))
             .padding([4, 8])
             .on_press(Message::Sidebar(SidebarMessage::Pressed(
                 SidebarItem::Settings
@@ -128,14 +145,21 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         .into()
 }
 
+fn breadcrumb_text(workspace: Option<&str>, current_file: &str) -> String {
+    match workspace {
+        Some(workspace) => format!("{workspace} / {current_file}"),
+        None => current_file.to_owned(),
+    }
+}
+
 pub fn file_dropdown() -> Element<'static, Message> {
     let items = column![
-        dropdown_button("New File", Message::NewFile),
-        dropdown_button("Open File", Message::OpenFileClicked),
-        dropdown_button("Open Folder", Message::OpenFolderClicked),
+        dropdown_button(Icon::FilePlus, "New File", Message::NewFile),
+        dropdown_button(Icon::File, "Open File", Message::OpenFileClicked),
+        dropdown_button(Icon::FolderOpen, "Open Folder", Message::OpenFolderClicked),
         separator(),
-        dropdown_button("Save", Message::Save),
-        dropdown_button("Save As", Message::SaveAsClicked),
+        dropdown_button(Icon::Save, "Save", Message::Save),
+        dropdown_button(Icon::Save, "Save As", Message::SaveAsClicked),
     ]
     .spacing(2)
     .padding(4);
@@ -154,6 +178,31 @@ pub fn file_dropdown() -> Element<'static, Message> {
             snap: false,
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::breadcrumb_text;
+
+    #[test]
+    fn breadcrumb_without_workspace_shows_only_the_active_file() {
+        let breadcrumb = breadcrumb_text(None, "Untitled-1.java");
+
+        assert_eq!(breadcrumb, "Untitled-1.java");
+        assert!(
+            !breadcrumb
+                .split(" / ")
+                .any(|segment| segment == "Open Folder")
+        );
+    }
+
+    #[test]
+    fn breadcrumb_with_workspace_keeps_the_folder_prefix() {
+        assert_eq!(
+            breadcrumb_text(Some("Lab1"), "Main.java"),
+            "Lab1 / Main.java"
+        );
+    }
 }
 
 // ── Traffic light ─────────────────────────────────────────────────────────────
@@ -242,14 +291,24 @@ fn menu_button(label: &str, active: bool) -> iced::widget::Button<'_, Message> {
 }
 
 fn toolbar_action(
+    icon_name: Icon,
     label: &'static str,
     message: Message,
     emphasized: bool,
 ) -> iced::widget::Button<'static, Message> {
     button(
-        text(label)
-            .size(12)
-            .color(if emphasized { Color::WHITE } else { MENU_TEXT }),
+        row![
+            icons::icon(
+                icon_name,
+                if emphasized { theme::BG } else { MENU_TEXT },
+                13.0
+            ),
+            text(label)
+                .size(12)
+                .color(if emphasized { theme::BG } else { MENU_TEXT }),
+        ]
+        .spacing(5)
+        .align_y(alignment::Vertical::Center),
     )
     .padding([5, 8])
     .on_press(message)
@@ -261,7 +320,7 @@ fn toolbar_button_style(
 ) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let background = if emphasized {
-            Some(Background::Color(BLUE))
+            Some(Background::Color(theme::ACCENT))
         } else if status == button::Status::Hovered {
             Some(Background::Color(Color::from_rgb8(43, 43, 46)))
         } else if status == button::Status::Pressed {
@@ -285,8 +344,19 @@ fn toolbar_button_style(
 
 // ── Dropdown helpers ──────────────────────────────────────────────────────────
 
-fn dropdown_button(label: &str, msg: Message) -> iced::widget::Button<'_, Message> {
-    button(text(label).size(13).color(DROPDOWN_TEXT))
+fn dropdown_button(
+    icon_name: Icon,
+    label: &str,
+    msg: Message,
+) -> iced::widget::Button<'_, Message> {
+    button(
+        row![
+            icons::icon(icon_name, DROPDOWN_TEXT, 14.0),
+            text(label).size(13).color(DROPDOWN_TEXT),
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center),
+    )
         .width(Length::Fill)
         .on_press(msg)
         .padding([6u16, 12])

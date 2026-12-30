@@ -4,24 +4,28 @@ use iced::{
 };
 use std::path::Path;
 
-use crate::{app::message::Message, app::state::AppState, models::file_tree::FileNode};
+use crate::{
+    app::message::Message,
+    app::state::AppState,
+    models::file_tree::FileNode,
+    theme,
+    widgets::icons::{self, Icon, file_icon},
+};
 
-const EXPLORER_BG: Color = Color::from_rgb8(27, 27, 29);
-const EXPLORER_HEADER_BG: Color = Color::from_rgb8(27, 27, 29);
-const TEXT_PRIMARY: Color = Color::from_rgb8(221, 221, 224);
-const TEXT_MUTED: Color = Color::from_rgb8(144, 144, 150);
-const FILE_COLOR: Color = Color::from_rgb8(198, 198, 204);
+const EXPLORER_BG: Color = theme::SURFACE;
+const EXPLORER_HEADER_BG: Color = theme::SURFACE;
+const TEXT_PRIMARY: Color = theme::TEXT;
+const TEXT_MUTED: Color = theme::TEXT_MUTED;
+const FILE_COLOR: Color = theme::TEXT_MUTED;
 
 pub fn view(app: &AppState) -> Element<'_, Message> {
     let heading = container(
         row![
-            text("EXPLORER")
-                .size(11)
-                .color(Color::from_rgb8(184, 184, 190)),
+            text("EXPLORER").size(11).color(TEXT_MUTED),
             iced::widget::Space::new().width(Length::Fill),
-            header_action("+", Message::NewFile),
-            header_action("⌕", Message::OpenFileClicked),
-            header_action("↻", Message::RefreshExplorer),
+            header_action(Icon::FilePlus, Message::NewFile),
+            header_action(Icon::Search, Message::OpenFileClicked),
+            header_action(Icon::Refresh, Message::RefreshExplorer),
         ]
         .align_y(alignment::Vertical::Center),
     )
@@ -41,10 +45,9 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         content = content.push(
             container(
                 row![
-                    text("⌄").size(12).color(TEXT_MUTED),
-                    text(root_name)
-                        .size(12)
-                        .color(Color::from_rgb8(214, 214, 220)),
+                    icons::icon(Icon::ChevronDown, TEXT_MUTED, 13.0),
+                    icons::icon(Icon::FolderOpen, theme::ACCENT, 15.0),
+                    text(root_name).size(12).color(TEXT_PRIMARY),
                 ]
                 .spacing(7)
                 .align_y(alignment::Vertical::Center),
@@ -67,16 +70,19 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             text("Open a workspace to browse files.")
                 .size(12)
                 .color(TEXT_MUTED),
-            button(text("Open Folder").size(12).color(Color::WHITE))
+            button(
+                row![
+                    icons::icon(Icon::FolderPlus, theme::BG, 14.0),
+                    text("Open Folder").size(12).color(theme::BG),
+                ]
+                .spacing(6)
+                .align_y(alignment::Vertical::Center),
+            )
                 .padding([7, 12])
                 .on_press(Message::OpenFolderClicked)
-                .style(|_theme, status| iced::widget::button::Style {
-                    background: Some(Background::Color(if status == button::Status::Hovered {
-                        Color::from_rgb8(63, 132, 224)
-                    } else {
-                        Color::from_rgb8(48, 116, 210)
-                    })),
-                    text_color: Color::WHITE,
+                .style(|_theme, _status| iced::widget::button::Style {
+                    background: Some(Background::Color(theme::ACCENT)),
+                    text_color: theme::BG,
                     border: Border {
                         radius: 5.0.into(),
                         ..Border::default()
@@ -95,7 +101,6 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
                 .center_x(Length::Fill),
         );
     }
-
     container(content)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -109,10 +114,10 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         .into()
 }
 
-fn header_action(label: &'static str, message: Message) -> iced::widget::Button<'static, Message> {
-    button(text(label).size(13).color(TEXT_MUTED))
+fn header_action(icon_name: Icon, message: Message) -> iced::widget::Button<'static, Message> {
+    button(icons::icon(icon_name, TEXT_MUTED, 14.0))
         .on_press(message)
-        .padding([3, 5])
+        .padding([4, 5])
         .style(|_theme, status| iced::widget::button::Style {
             background: (status == button::Status::Hovered)
                 .then_some(Background::Color(Color::from_rgb8(46, 46, 50))),
@@ -159,13 +164,22 @@ fn render_node<'a>(
 
     match node {
         FileNode::Folder { name, expanded, .. } => {
-            let chevron = if *expanded { "⌄" } else { "›" };
+            let folder_icon = if *expanded {
+                Icon::FolderOpen
+            } else {
+                Icon::Folder
+            };
+            let chevron = if *expanded {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
 
             container(
                 button(
                     row![
-                        text(chevron).size(12).color(TEXT_MUTED),
-                        text("▱").size(14).color(Color::from_rgb8(214, 174, 85)),
+                        icons::icon(chevron, TEXT_MUTED, 13.0),
+                        icons::icon(folder_icon, Color::from_rgb8(214, 174, 85), 15.0),
                         text(name).size(13).color(TEXT_PRIMARY),
                     ]
                     .spacing(7)
@@ -206,7 +220,7 @@ fn render_node<'a>(
             container(
                 button(
                     row![
-                        text(icon).size(13).color(icon_color),
+                            icons::icon(icon, icon_color, 15.0),
                         text(name).size(13).color(if is_active {
                             TEXT_PRIMARY
                         } else {
@@ -242,57 +256,6 @@ fn render_node<'a>(
             .width(Length::Fill)
             .into()
         }
-    }
-}
-
-fn file_icon(name: &str) -> &'static str {
-    match name {
-        ".gitignore" | ".gitattributes" | ".gitmodules" => return "◇",
-        ".env" | ".env.local" | ".env.production" => return "•",
-        "Makefile" | "makefile" | "GNUmakefile" => return "⌘",
-        "Dockerfile" => return "▧",
-        "LICENSE" | "LICENSE.md" | "LICENSE.txt" => return "§",
-        _ => {}
-    }
-
-    let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
-    match ext.as_str() {
-        "rs" => "◆",
-        "html" | "htm" => "<>",
-        "css" | "scss" | "sass" | "less" => "#",
-        "js" | "mjs" | "cjs" => "JS",
-        "ts" => "TS",
-        "tsx" | "jsx" => "JS",
-        "json" | "jsonc" => "{ }",
-        "toml" => "⚙",
-        "yaml" | "yml" => "⚙",
-        "xml" => "</>",
-        "csv" => "▦",
-        "sql" => "▤",
-        "md" | "mdx" => "M↓",
-        "txt" => "·",
-        "pdf" => "PDF",
-        "sh" | "bash" | "zsh" | "fish" => ">_",
-        "py" => "Py",
-        "hs" | "lhs" => "λ",
-        "go" => "Go",
-        "java" => "☕",
-        "kt" | "kts" => "K",
-        "swift" => "S",
-        "c" | "h" => "C",
-        "cpp" | "cc" | "cxx" | "hpp" => "C+",
-        "cs" => "C#",
-        "rb" => "◆",
-        "php" => "PHP",
-        "lua" => "λ",
-        "dart" => "D",
-        "lock" => "⌑",
-        "cabal" => "◆",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => "▧",
-        "svg" => "◇",
-        "ico" | "icns" => "▧",
-        "zip" | "tar" | "gz" | "bz2" | "xz" | "7z" | "rar" => "▦",
-        _ => "·",
     }
 }
 

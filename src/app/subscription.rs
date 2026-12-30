@@ -1,18 +1,22 @@
 use crate::app::message::{Message, PtyHandle, WriterHandle};
-use iced::futures::SinkExt;
+use iced::futures::{SinkExt, StreamExt};
 use iced::futures::channel::mpsc::Sender;
 use iced::{Subscription, stream};
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub fn terminal_subscription() -> Subscription<Message> {
-    Subscription::run(pty_stream)
+pub fn terminal_subscription(workspace_root: Option<PathBuf>) -> Subscription<Message> {
+    Subscription::run_with(workspace_root, pty_stream)
 }
 
-fn pty_stream() -> impl iced::futures::Stream<Item = Message> {
+fn pty_stream(
+    workspace_root: &Option<PathBuf>,
+) -> iced::futures::stream::BoxStream<'static, Message> {
+    let workspace_root = workspace_root.clone();
     stream::channel(100, |mut sender: Sender<Message>| async move {
-        let (pty_arc, writer_arc, reader) = tokio::task::spawn_blocking(|| {
+        let (pty_arc, writer_arc, reader) = tokio::task::spawn_blocking(move || {
             let pty_system = NativePtySystem::default();
             let pair = pty_system
                 .openpty(PtySize {
@@ -24,8 +28,9 @@ fn pty_stream() -> impl iced::futures::Stream<Item = Message> {
                 .expect("failed to open PTY");
 
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+            let command = shell_command(shell, workspace_root.as_deref());
             pair.slave
-                .spawn_command(CommandBuilder::new(shell))
+                .spawn_command(command)
                 .expect("failed to spawn shell");
 
             let writer = pair.master.take_writer().expect("writer");
@@ -66,4 +71,30 @@ fn pty_stream() -> impl iced::futures::Stream<Item = Message> {
 
         std::future::pending::<()>().await;
     })
+    .boxed()
+}
+
+fn shell_command(shell: String, workspace_root: Option<&Path>) -> CommandBuilder {
+    let mut command = CommandBuilder::new(shell);
+    if let Some(workspace_root) = workspace_root {
+        command.cwd(workspace_root.as_os_str());
+    }
+    command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_command;
+    use std::path::Path;
+
+    #[test]
+    fn terminal_command_uses_workspace_root_when_available() {
+        let workspace_root = Path::new("/workspace/project");
+        let command = shell_command("/bin/sh".to_string(), Some(workspace_root));
+
+        assert_eq!(
+            command.get_cwd().map(|cwd| Path::new(cwd)),
+            Some(workspace_root)
+        );
+    }
 }
