@@ -46,7 +46,7 @@ pub fn view(selected: SidebarItem) -> Element<'static, SidebarMessage> {
             selected,
         ),
     ]
-    .spacing(5.0)
+    .spacing(4.0)
     .align_x(alignment::Horizontal::Center);
 
     let bottom_icon = icon_button(
@@ -67,7 +67,7 @@ pub fn view(selected: SidebarItem) -> Element<'static, SidebarMessage> {
             .width(Length::Fill)
             .align_x(alignment::Horizontal::Center),
         )
-        .width(Length::Fixed(56.0))
+        .width(Length::Fixed(48.0))
         .height(Length::Fill)
         .style(sidebar_style),
         container("").width(1).height(Length::Fill).style(|_theme| {
@@ -89,13 +89,13 @@ fn icon_button(
     let is_selected = item == selected;
 
     let icon = svg(svg::Handle::from_memory(icon_bytes))
-        .width(Length::Fixed(20.0))
-        .height(Length::Fixed(20.0));
+        .width(Length::Fixed(18.0))
+        .height(Length::Fixed(18.0));
 
     let button = button(icon)
-        .width(Length::Fixed(42.0))
-        .height(Length::Fixed(42.0))
-        .padding(11.0)
+        .width(Length::Fixed(38.0))
+        .height(Length::Fixed(38.0))
+        .padding(10.0)
         .style(move |_theme, status| {
             use iced::widget::button;
             use iced::{Background, Border, Color, Shadow};
@@ -129,7 +129,20 @@ fn icon_button(
         })
         .on_press(SidebarMessage::Pressed(item));
 
-    container(button).into()
+    row![
+        container(Space::new())
+            .width(Length::Fixed(2.0))
+            .height(Length::Fixed(24.0))
+            .style(move |_theme| iced::widget::container::Style {
+                background: is_selected
+                    .then_some(Background::Color(Color::from_rgb8(48, 116, 210))),
+                ..Default::default()
+            }),
+        button,
+    ]
+    .spacing(3.0)
+    .align_y(alignment::Vertical::Center)
+    .into()
 }
 
 fn sidebar_style(_theme: &iced::Theme) -> iced::widget::container::Style {

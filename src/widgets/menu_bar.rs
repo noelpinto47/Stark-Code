@@ -1,5 +1,7 @@
+#[cfg(not(target_os = "macos"))]
+use iced::Padding;
 use iced::{
-    Background, Border, Color, Element, Length, Padding, Shadow, alignment,
+    Background, Border, Color, Element, Length, Shadow, alignment,
     widget::{Space, button, column, container, mouse_area, row, text},
 };
 
@@ -16,8 +18,11 @@ const DROPDOWN_BORDER: Color = Color::from_rgb8(54, 54, 57);
 const DROPDOWN_TEXT: Color = Color::from_rgb8(218, 218, 222);
 const BLUE: Color = Color::from_rgb8(48, 116, 210);
 
+#[cfg(not(target_os = "macos"))]
 const CLOSE_COLOR: Color = Color::from_rgb8(255, 95, 87);
+#[cfg(not(target_os = "macos"))]
 const MINIMIZE_COLOR: Color = Color::from_rgb8(255, 189, 46);
+#[cfg(not(target_os = "macos"))]
 const MAXIMIZE_COLOR: Color = Color::from_rgb8(40, 200, 64);
 
 // ── Public view ───────────────────────────────────────────────────────────────
@@ -39,14 +44,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         .get(app.active_tab_index)
         .is_some_and(|tab| tab.dirty);
 
-    let traffic_lights = row![
-        traffic_light(CLOSE_COLOR, Message::WindowClose),
-        traffic_light(MINIMIZE_COLOR, Message::WindowMinimize),
-        traffic_light(MAXIMIZE_COLOR, Message::WindowMaximize),
-    ]
-    .spacing(8)
-    .align_y(alignment::Vertical::Center)
-    .padding(Padding::from([0u16, 16]));
+    let traffic_lights = window_controls();
 
     let brand = row![
         container(text("S").size(13).color(Color::WHITE))
@@ -85,9 +83,9 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
 
     let drag_region = mouse_area(
         container(
-            text(current_file)
+            text(format!("{workspace} / {current_file}"))
                 .size(12)
-                .color(Color::from_rgb8(125, 125, 132)),
+                .color(Color::from_rgb8(145, 145, 152)),
         )
         .width(Length::Fill)
         .height(Length::Fill)
@@ -121,7 +119,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             text_color: Some(MENU_TEXT),
             border: Border {
                 width: 0.0,
-                radius: 0.0.into(),
+                radius: iced::border::Radius::default().top(15.0),
                 color: TITLEBAR_BORDER,
             },
             shadow: Shadow::default(),
@@ -160,6 +158,28 @@ pub fn file_dropdown() -> Element<'static, Message> {
 
 // ── Traffic light ─────────────────────────────────────────────────────────────
 
+#[cfg(not(target_os = "macos"))]
+fn window_controls() -> Element<'static, Message> {
+    row![
+        traffic_light(CLOSE_COLOR, Message::WindowClose),
+        traffic_light(MINIMIZE_COLOR, Message::WindowMinimize),
+        traffic_light(MAXIMIZE_COLOR, Message::WindowMaximize),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center)
+    .padding(Padding::from([0u16, 16]))
+    .into()
+}
+
+#[cfg(target_os = "macos")]
+fn window_controls() -> Element<'static, Message> {
+    Space::new()
+        .width(Length::Fixed(76.0))
+        .height(Length::Fixed(44.0))
+        .into()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn traffic_light(color: Color, msg: Message) -> Element<'static, Message> {
     button(Space::new())
         .width(Length::Fixed(12.0))
@@ -186,6 +206,7 @@ fn traffic_light(color: Color, msg: Message) -> Element<'static, Message> {
         .into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn tint(color: Color, amount: f32) -> Color {
     let mix = |channel: f32| {
         if amount >= 0.0 {

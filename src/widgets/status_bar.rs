@@ -3,12 +3,15 @@ use iced::{
     widget::{Space, button, container, row, text},
 };
 
-use crate::{app::message::Message, app::state::AppState};
+use crate::app::{
+    message::Message,
+    state::{AppState, PanelTab},
+};
 
 const STATUS_BG: Color = Color::from_rgb8(24, 24, 26);
 const STATUS_BORDER: Color = Color::from_rgb8(45, 45, 48);
-const STATUS_TEXT: Color = Color::from_rgb8(164, 164, 170);
-const STATUS_ACCENT: Color = Color::from_rgb8(220, 220, 224);
+const STATUS_TEXT: Color = Color::from_rgb8(174, 174, 181);
+const STATUS_ACCENT: Color = Color::from_rgb8(226, 226, 231);
 
 pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
     let branch = app
@@ -17,81 +20,86 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         .and_then(|root| root.file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "No Folder".to_string());
-
-    let java_status = app
-        .active_file_path
-        .as_ref()
-        .and_then(|path| path.extension())
-        .and_then(|extension| extension.to_str())
-        .filter(|extension| *extension == "java")
-        .map(|_| "Java")
-        .unwrap_or("Plain Text");
-
-    let dirty_status = app
+    let active_label = app
         .open_tabs
         .get(app.active_tab_index)
-        .filter(|tab| tab.dirty)
-        .map(|_| "●")
+        .map(|tab| tab.label.as_str())
         .unwrap_or("");
+    let java_status = if active_label.ends_with(".java")
+        || app
+            .active_file_path
+            .as_ref()
+            .and_then(|path| path.extension())
+            .is_some_and(|extension| extension == "java")
+    {
+        "Java"
+    } else {
+        "Plain Text"
+    };
+
+    let is_dirty = app
+        .open_tabs
+        .get(app.active_tab_index)
+        .is_some_and(|tab| tab.dirty);
+    let save_state: iced::Element<'_, Message> = if is_dirty {
+        status_button(
+            "● Modified",
+            Some(Color::from_rgb8(227, 186, 98)),
+            Message::Save,
+        )
+        .into()
+    } else {
+        status_label("").into()
+    };
 
     let left = row![
-        item("◈".to_string(), Some(Color::from_rgb8(176, 176, 182))),
-        item(format!("⌥  {branch}"), Some(STATUS_ACCENT)),
-        item(
-            dirty_status.to_string(),
-            Some(Color::from_rgb8(220, 180, 80))
+        status_button(
+            format!("▣  {branch}"),
+            Some(STATUS_ACCENT),
+            Message::OpenFolderClicked,
         ),
-        item("✕ 0".to_string(), Some(Color::from_rgb8(170, 170, 180))),
-        item("⚠ 0".to_string(), Some(Color::from_rgb8(170, 170, 180))),
+        save_state,
+        status_button(
+            "× 0",
+            Some(Color::from_rgb8(205, 132, 132)),
+            Message::OpenPanel(PanelTab::Problems),
+        ),
+        status_button(
+            "⚠ 0",
+            Some(Color::from_rgb8(185, 185, 192)),
+            Message::OpenPanel(PanelTab::Problems),
+        ),
     ]
-    .spacing(14)
+    .spacing(5)
     .align_y(alignment::Vertical::Center);
 
     let language_color = if java_status == "Java" {
-        Color::from_rgb8(234, 162, 107)
+        Color::from_rgb8(235, 159, 102)
     } else {
         STATUS_TEXT
     };
-    let language_label = if java_status == "Java" {
-        "☕  Java".to_string()
+    let language = if java_status == "Java" {
+        "☕  Java"
     } else {
-        java_status.to_string()
+        "Plain Text"
     };
 
     let right = row![
-        item(language_label, Some(language_color)),
-        item(
-            app.status_message.clone().unwrap_or_default(),
-            Some(STATUS_ACCENT)
-        ),
-        button(
-            text("terminal")
-                .size(11)
-                .color(Color::from_rgb8(184, 184, 190))
-        )
-        .on_press(Message::ToggleTerminal)
-        .padding([3, 6])
-        .style(|_theme, status| iced::widget::button::Style {
-            background: (status == iced::widget::button::Status::Hovered)
-                .then_some(Background::Color(Color::from_rgb8(42, 42, 45))),
-            text_color: Color::from_rgb8(184, 184, 190),
-            border: Border {
-                width: 0.0,
-                radius: 4.0.into(),
-                color: Color::TRANSPARENT,
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        }),
+        status_label_color(language, language_color),
+        status_label("Spaces: 4"),
+        status_label("UTF-8"),
+        status_label("LF"),
+        status_button("Terminal", Some(STATUS_TEXT), Message::ToggleTerminal,),
     ]
-    .spacing(12)
+    .spacing(5)
     .align_y(alignment::Vertical::Center);
 
     let content = row![
         left,
         Space::new().width(Length::Fill),
+        status_label(app.status_message.clone().unwrap_or_default()),
+        Space::new().width(Length::Fill),
         right,
-        Space::new().width(Length::Fixed(4.0)),
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -99,14 +107,14 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
 
     container(content)
         .width(Length::Fill)
-        .height(Length::Fixed(26.0))
+        .height(Length::Fixed(27.0))
         .padding([0, 10])
         .style(|_theme| iced::widget::container::Style {
             background: Some(Background::Color(STATUS_BG)),
             text_color: Some(STATUS_TEXT),
             border: Border {
                 width: 1.0,
-                radius: 0.0.into(),
+                radius: iced::border::Radius::default().bottom(15.0),
                 color: STATUS_BORDER,
             },
             shadow: Shadow::default(),
@@ -114,8 +122,44 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         })
 }
 
-fn item(label: String, color: Option<Color>) -> iced::widget::Container<'static, Message> {
-    container(text(label).size(14).color(color.unwrap_or(STATUS_TEXT)))
-        .height(Length::Fixed(26.0))
+fn status_label(label: impl Into<String>) -> iced::widget::Container<'static, Message> {
+    container(text(label.into()).size(10).color(STATUS_TEXT))
+        .padding([4, 7])
+        .height(Length::Fixed(25.0))
         .center_y(Length::Fill)
+}
+
+fn status_label_color(
+    label: impl Into<String>,
+    color: Color,
+) -> iced::widget::Container<'static, Message> {
+    container(text(label.into()).size(10).color(color))
+        .padding([4, 7])
+        .height(Length::Fixed(25.0))
+        .center_y(Length::Fill)
+}
+
+fn status_button(
+    label: impl Into<String>,
+    color: Option<Color>,
+    message: Message,
+) -> iced::widget::Button<'static, Message> {
+    button(
+        text(label.into())
+            .size(10)
+            .color(color.unwrap_or(STATUS_TEXT)),
+    )
+    .on_press(message)
+    .padding([4, 7])
+    .style(|_theme, status| iced::widget::button::Style {
+        background: (status == iced::widget::button::Status::Hovered)
+            .then_some(Background::Color(Color::from_rgb8(44, 44, 47))),
+        text_color: STATUS_ACCENT,
+        border: Border {
+            radius: 3.0.into(),
+            ..Border::default()
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    })
 }

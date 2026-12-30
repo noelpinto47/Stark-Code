@@ -19,11 +19,14 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
                 .size(11)
                 .color(Color::from_rgb8(184, 184, 190)),
             iced::widget::Space::new().width(Length::Fill),
+            header_action("+", Message::NewFile),
+            header_action("⌕", Message::OpenFileClicked),
+            header_action("↻", Message::RefreshExplorer),
         ]
         .align_y(alignment::Vertical::Center),
     )
-    .height(Length::Fixed(36.0))
-    .padding([0, 16])
+    .height(Length::Fixed(38.0))
+    .padding([0, 10])
     .style(|_theme| iced::widget::container::Style {
         background: Some(Background::Color(EXPLORER_HEADER_BG)),
         ..Default::default()
@@ -104,6 +107,23 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             snap: false,
         })
         .into()
+}
+
+fn header_action(label: &'static str, message: Message) -> iced::widget::Button<'static, Message> {
+    button(text(label).size(13).color(TEXT_MUTED))
+        .on_press(message)
+        .padding([3, 5])
+        .style(|_theme, status| iced::widget::button::Style {
+            background: (status == button::Status::Hovered)
+                .then_some(Background::Color(Color::from_rgb8(46, 46, 50))),
+            text_color: TEXT_PRIMARY,
+            border: Border {
+                radius: 4.0.into(),
+                ..Border::default()
+            },
+            shadow: Shadow::default(),
+            snap: false,
+        })
 }
 
 fn render_nodes<'a>(
@@ -226,54 +246,53 @@ fn render_node<'a>(
 }
 
 fn file_icon(name: &str) -> &'static str {
-    // Full filename matches first
     match name {
-        ".gitignore" | ".gitattributes" | ".gitmodules" => return "🔀",
-        ".env" | ".env.local" | ".env.production" => return "🔑",
-        "Makefile" | "makefile" | "GNUmakefile" => return "🔧",
-        "Dockerfile" => return "🐳",
-        "LICENSE" | "LICENSE.md" | "LICENSE.txt" => return "⚖",
+        ".gitignore" | ".gitattributes" | ".gitmodules" => return "◇",
+        ".env" | ".env.local" | ".env.production" => return "•",
+        "Makefile" | "makefile" | "GNUmakefile" => return "⌘",
+        "Dockerfile" => return "▧",
+        "LICENSE" | "LICENSE.md" | "LICENSE.txt" => return "§",
         _ => {}
     }
 
     let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
     match ext.as_str() {
-        "rs" => "🦀",
-        "html" | "htm" => "🌐",
-        "css" | "scss" | "sass" | "less" => "🎨",
-        "js" | "mjs" | "cjs" => "📜",
-        "ts" => "📘",
-        "tsx" | "jsx" => "⚛",
+        "rs" => "◆",
+        "html" | "htm" => "<>",
+        "css" | "scss" | "sass" | "less" => "#",
+        "js" | "mjs" | "cjs" => "JS",
+        "ts" => "TS",
+        "tsx" | "jsx" => "JS",
         "json" | "jsonc" => "{ }",
         "toml" => "⚙",
         "yaml" | "yml" => "⚙",
-        "xml" => "📋",
-        "csv" => "📊",
-        "sql" => "🗄",
-        "md" | "mdx" => "📝",
-        "txt" => "📄",
-        "pdf" => "📑",
-        "sh" | "bash" | "zsh" | "fish" => "🐚",
-        "py" => "🐍",
+        "xml" => "</>",
+        "csv" => "▦",
+        "sql" => "▤",
+        "md" | "mdx" => "M↓",
+        "txt" => "·",
+        "pdf" => "PDF",
+        "sh" | "bash" | "zsh" | "fish" => ">_",
+        "py" => "Py",
         "hs" | "lhs" => "λ",
-        "go" => "🐹",
+        "go" => "Go",
         "java" => "☕",
         "kt" | "kts" => "K",
-        "swift" => "🍎",
+        "swift" => "S",
         "c" | "h" => "C",
         "cpp" | "cc" | "cxx" | "hpp" => "C+",
         "cs" => "C#",
-        "rb" => "💎",
-        "php" => "🐘",
-        "lua" => "🌙",
-        "dart" => "🎯",
-        "lock" => "🔒",
-        "cabal" => "🦀",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => "🖼",
-        "svg" => "✏",
-        "ico" | "icns" => "🖼",
-        "zip" | "tar" | "gz" | "bz2" | "xz" | "7z" | "rar" => "📦",
-        _ => "📄",
+        "rb" => "◆",
+        "php" => "PHP",
+        "lua" => "λ",
+        "dart" => "D",
+        "lock" => "⌑",
+        "cabal" => "◆",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => "▧",
+        "svg" => "◇",
+        "ico" | "icns" => "▧",
+        "zip" | "tar" | "gz" | "bz2" | "xz" | "7z" | "rar" => "▦",
+        _ => "·",
     }
 }
 
@@ -319,6 +338,10 @@ fn file_colors(name: &str) -> (Color, Color) {
         "html" | "htm" => (
             Color::from_rgb8(220, 100, 80),
             Color::from_rgb8(210, 150, 130),
+        ),
+        "java" => (
+            Color::from_rgb8(232, 150, 90),
+            Color::from_rgb8(221, 181, 139),
         ),
         "css" | "scss" | "sass" => (
             Color::from_rgb8(80, 140, 220),

@@ -22,6 +22,8 @@ pub enum Message {
     FolderOpened(Option<PathBuf>),
     OpenFileCompleted(Option<PathBuf>),
     ToggleFolder(Vec<usize>),
+    RefreshExplorer,
+    SearchQueryChanged(String),
     OpenFile(PathBuf),
     SwitchTab(usize),
     CloseTab(usize),
@@ -29,10 +31,14 @@ pub enum Message {
     SaveAsClicked,
     SaveAsCompleted(Option<PathBuf>),
     WindowDrag,
+    #[cfg(not(target_os = "macos"))]
     WindowMinimize,
+    #[cfg(not(target_os = "macos"))]
     WindowMaximize,
+    #[cfg(not(target_os = "macos"))]
     WindowClose,
     TerminalOutput(String),
+    ClearTerminal,
     TerminalInputChanged(String),
     TerminalInputSubmit,
     TerminalStarted(PtyHandle, WriterHandle),

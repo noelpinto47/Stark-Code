@@ -185,6 +185,21 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
 
+        Message::RefreshExplorer => {
+            if let Some(root) = app.workspace_root.as_deref() {
+                let refreshed = build_file_nodes(root);
+                let mut refreshed = refreshed;
+                preserve_expanded_folders(&app.file_tree, &mut refreshed);
+                app.file_tree = refreshed;
+            }
+            Task::none()
+        }
+
+        Message::SearchQueryChanged(query) => {
+            app.search_query = query;
+            Task::none()
+        }
+
         Message::OpenFile(path) => {
             match fs::read_to_string(&path) {
                 Ok(contents) => {
@@ -222,6 +237,11 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                 app.active_file_path = tab.path.clone();
                 if let Some(path) = &tab.path {
                     app.highlight_settings = crate::highlight::settings_for_path(path);
+                } else if tab.label.ends_with(".java") {
+                    app.highlight_settings = crate::highlight::Settings {
+                        theme: crate::highlight::Theme::Base16Ocean,
+                        token: "java".to_string(),
+                    };
                 } else {
                     app.highlight_settings = crate::highlight::default_settings();
                 }
@@ -235,7 +255,6 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                 if app.open_tabs[index].dirty {
                     app.status_message =
                         Some("Save the file before closing the unsaved tab".to_string());
-                    app.active_tab_index = index;
                     return Task::none();
                 }
 
@@ -256,6 +275,11 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                     app.active_file_path = tab.path.clone();
                     if let Some(path) = &tab.path {
                         app.highlight_settings = crate::highlight::settings_for_path(path);
+                    } else if tab.label.ends_with(".java") {
+                        app.highlight_settings = crate::highlight::Settings {
+                            theme: crate::highlight::Theme::Base16Ocean,
+                            token: "java".to_string(),
+                        };
                     } else {
                         app.highlight_settings = crate::highlight::default_settings();
                     }
@@ -338,10 +362,13 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         // ── Window controls ───────────────────────────────────────────────────────────
         Message::WindowDrag => window::latest().and_then(window::drag),
 
+        #[cfg(not(target_os = "macos"))]
         Message::WindowMinimize => window::latest().and_then(|id| window::minimize(id, true)),
 
+        #[cfg(not(target_os = "macos"))]
         Message::WindowMaximize => window::latest().and_then(window::toggle_maximize),
 
+        #[cfg(not(target_os = "macos"))]
         Message::WindowClose => window::latest().and_then(window::close),
 
         Message::TerminalStarted(pty, writer) => {
@@ -355,8 +382,19 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             app.terminal_output.push_str(&clean);
             if app.terminal_output.len() > 50_000 {
                 let trim_at = app.terminal_output.len() - 50_000;
+                let trim_at = app
+                    .terminal_output
+                    .char_indices()
+                    .map(|(index, _)| index)
+                    .find(|&index| index >= trim_at)
+                    .unwrap_or(app.terminal_output.len());
                 app.terminal_output = app.terminal_output[trim_at..].to_string();
             }
+            Task::none()
+        }
+
+        Message::ClearTerminal => {
+            app.terminal_output.clear();
             Task::none()
         }
 
@@ -394,6 +432,39 @@ fn toggle_folder_at_path(nodes: &mut [FileNode], path: &[usize]) {
                 }
             }
             FileNode::File { .. } => {}
+        }
+    }
+}
+
+fn preserve_expanded_folders(previous: &[FileNode], refreshed: &mut [FileNode]) {
+    for previous_node in previous {
+        let previous_name = match previous_node {
+            FileNode::Folder { name, .. } => name,
+            FileNode::File { .. } => continue,
+        };
+
+        let Some(refreshed_node) = refreshed.iter_mut().find(|node| match node {
+            FileNode::Folder { name, .. } => name == previous_name,
+            FileNode::File { .. } => false,
+        }) else {
+            continue;
+        };
+
+        if let (
+            FileNode::Folder {
+                expanded,
+                children: previous_children,
+                ..
+            },
+            FileNode::Folder {
+                expanded: refreshed_expanded,
+                children: refreshed_children,
+                ..
+            },
+        ) = (previous_node, refreshed_node)
+        {
+            *refreshed_expanded = *expanded;
+            preserve_expanded_folders(previous_children, refreshed_children);
         }
     }
 }
