@@ -21,6 +21,20 @@ cargo run
 
 Cargo downloads the dependencies, builds the `stark-code` binary, and starts the desktop application.
 
+## Run with automatic rebuilds
+
+Install `cargo-watch` once:
+
+```sh
+cargo install cargo-watch
+```
+
+Then run the application and rebuild/restart it whenever source files change:
+
+```sh
+cargo watch -x run
+```
+
 ## Build
 
 Create a debug build:
@@ -41,6 +55,12 @@ To build and run the release binary directly:
 
 ```sh
 cargo run --release
+```
+
+Remove generated build artifacts:
+
+```sh
+cargo clean
 ```
 
 ## Development checks

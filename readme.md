@@ -39,7 +39,7 @@ As AI writes more code, the hard part of software development shifts from typing
 
 ## Development
 
-See [BUILDING.md](BUILDING.md) for prerequisites and instructions for building, running, and checking the project.
+See [instructions.md](instructions.md) for prerequisites and instructions for building, running, watching, and checking the project.
 
 ## Renaming checklist (Codet → Stark Code)
 
