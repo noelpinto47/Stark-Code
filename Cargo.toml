@@ -1,5 +1,5 @@
 [package]
-name = "codet"
+name = "stark-code"
 version = "0.1.0"
 edition = "2024"
 
@@ -13,7 +13,7 @@ syntect = { version = "5", default-features = false, features = ["default-syntax
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [package.metadata.bundle]
-name = "Codet"
-identifier = "com.noelpinto.codet"
+name = "Stark Code"
+identifier = "com.noelpinto.starkcode"
 icon = ["assets/icon.icns"]
 category = "Developer Tool"

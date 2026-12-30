@@ -11,7 +11,7 @@ pub fn run() -> iced::Result {
         .expect("failed to load application icon");
 
     iced::application(state::AppState::default, update::update, view::view)
-        .title("Codet")
+        .title("Stark Code")
         .subscription(|_state| subscription::terminal_subscription())
         .window(window::Settings {
             icon: Some(icon),

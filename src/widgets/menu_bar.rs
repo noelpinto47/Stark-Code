@@ -43,7 +43,7 @@ pub fn view(show_file_menu: bool) -> Element<'static, Message> {
 
     // App name — right side
     let app_title = container(
-        text("Codet")
+        text("Stark Code")
             .size(13)
             .color(Color::from_rgb8(100, 100, 110)),
     )
