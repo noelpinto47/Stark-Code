@@ -38,6 +38,8 @@ pub struct AppState {
     pub terminal_input: String,
     pub terminal_pty: Option<Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>>,
     pub terminal_writer: Option<Arc<Mutex<Box<dyn std::io::Write + Send>>>>,
+    pub workspace_root: Option<PathBuf>,
+    pub status_message: Option<String>,
 }
 
 impl Default for AppState {
@@ -59,6 +61,8 @@ impl Default for AppState {
             terminal_input: String::new(),
             terminal_pty: None,
             terminal_writer: None,
+            workspace_root: None,
+            status_message: None,
         }
     }
 }

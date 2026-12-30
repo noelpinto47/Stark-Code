@@ -37,17 +37,4 @@ As AI writes more code, the hard part of software development shifts from typing
 
 See [instructions.md](instructions.md) for prerequisites and instructions for building, running, watching, and checking the project.
 
-## Renaming checklist (Codet → Stark Code)
-
-Tracking the rename in the project itself — delete this section once done.
-
-- [x] `Cargo.toml`: `package.name`, and the binary name if set explicitly
-- [x] Any `codet`/`Codet` identifiers in source (module paths, struct/binary names, log prefixes)
-- [ ] Project directory name on disk
-- [ ] Git remote / GitHub repo name (then update the links in this README)
-- [ ] `LICENSE`/`CONTRIBUTING` file headers, if they name the project
-- [ ] Icon/asset paths (still pointing at the old Codet repo above)
-- [ ] Any crates.io / package registry listing, if published anywhere under the old name
-- [ ] CI config (workflow names, badge URLs), if any exists yet
-
 Built with ❤️ for developers.

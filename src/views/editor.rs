@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Element, Length, Shadow,
-    widget::{Space, column, container, mouse_area, opaque, row, stack, text, text_editor},
+    widget::{Space, button, column, container, mouse_area, opaque, row, stack, text, text_editor},
 };
 use iced_highlighter::Highlighter;
 
@@ -11,12 +11,12 @@ use crate::{
     widgets::{extended_sidebar, menu_bar, sidebar, status_bar},
 };
 
-const CHROME_BG: Color = Color::from_rgb8(19, 19, 23);
-const EDITOR_BG: Color = Color::from_rgb8(30, 30, 36);
-const TABBAR_BG: Color = Color::from_rgb8(20, 20, 26);
-const TAB_ACTIVE_BG: Color = Color::from_rgb8(30, 30, 40);
-const TAB_INACTIVE_BG: Color = Color::from_rgb8(24, 24, 30);
-const TAB_BORDER_BLUE: Color = Color::from_rgb8(54, 116, 255);
+const CHROME_BG: Color = Color::from_rgb8(24, 24, 26);
+const EDITOR_BG: Color = Color::from_rgb8(30, 30, 30);
+const TABBAR_BG: Color = Color::from_rgb8(24, 24, 26);
+const TAB_ACTIVE_BG: Color = Color::from_rgb8(32, 32, 34);
+const TAB_INACTIVE_BG: Color = Color::from_rgb8(24, 24, 26);
+const TAB_BORDER_BLUE: Color = Color::from_rgb8(48, 116, 210);
 
 pub fn view(app: &AppState) -> Element<'_, Message> {
     let main_area = if app.sidebar_open {
@@ -33,7 +33,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
     };
 
     let base = container(column![
-        menu_bar::view(app.show_file_menu),
+        menu_bar::view(app),
         container(main_area)
             .width(Length::Fill)
             .height(Length::Fill),
@@ -63,7 +63,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             container(opaque(menu_bar::file_dropdown()))
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding([32, 10])
+                .padding([44, 10])
         ]
         .into()
     } else {
@@ -72,22 +72,21 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
 }
 
 fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
-        let tabs = container(
-        row(
-            app.open_tabs
-                .iter()
-                .enumerate()
-                .map(|(i, tab)| {
-                    let is_active = i == app.active_tab_index;
-                    dynamic_tab(&tab.label, i, is_active)
-                })
-                .collect::<Vec<_>>(),
-        )
-        .spacing(6)
-        .padding([6, 10]),
+    let tabs = container(
+        row(app
+            .open_tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let is_active = i == app.active_tab_index;
+                dynamic_tab(&tab.label, tab.dirty, i, is_active)
+            })
+            .collect::<Vec<_>>())
+        .spacing(2)
+        .padding([4, 8]),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(48.0))
+    .height(Length::Fixed(38.0))
     .style(|_theme| iced::widget::container::Style {
         background: Some(Background::Color(TABBAR_BG)),
         text_color: None,
@@ -102,10 +101,9 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
             .on_action(Message::EditorEdit)
             .height(Length::Fill)
             // ── Syntax highlighting ──────────────────────────────────────────
-            .highlight_with::<Highlighter>(
-                app.highlight_settings.clone(),
-                |highlight, _theme| highlight.to_format(),
-            )
+            .highlight_with::<Highlighter>(app.highlight_settings.clone(), |highlight, _theme| {
+                highlight.to_format()
+            })
             // ────────────────────────────────────────────────────────────────
             .style(|_theme, _status| iced::widget::text_editor::Style {
                 background: Background::Color(EDITOR_BG),
@@ -147,33 +145,110 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         })
 }
 
-fn dynamic_tab<'a>(title: &'a str, index: usize, active: bool) -> Element<'a, Message> {
+fn dynamic_tab<'a>(
+    title: &'a str,
+    dirty: bool,
+    index: usize,
+    active: bool,
+) -> Element<'a, Message> {
     container(
         row![
-            mouse_area(
-                text(title).size(14).color(if active {
-                    Color::from_rgb8(140, 180, 255)
-                } else {
-                    Color::from_rgb8(170, 170, 180)
-                })
+            button(
+                row![
+                    text(tab_icon(title)).size(13).color(tab_icon_color(title)),
+                    text(format!("{title}{}", if dirty { "  ●" } else { "" }))
+                        .size(13)
+                        .color(if active {
+                            Color::from_rgb8(226, 226, 230)
+                        } else {
+                            Color::from_rgb8(160, 160, 166)
+                        }),
+                ]
+                .spacing(8)
+                .align_y(iced::alignment::Vertical::Center),
             )
-            .on_press(Message::SwitchTab(index)),
-            mouse_area(
-                text("×").size(14).color(Color::from_rgb8(120, 120, 130))
-            )
-            .on_press(Message::CloseTab(index)),
+            .padding([0, 7])
+            .on_press(Message::SwitchTab(index))
+            .style(|_theme, status| iced::widget::button::Style {
+                background: (status == iced::widget::button::Status::Hovered)
+                    .then_some(Background::Color(Color::from_rgb8(40, 40, 42))),
+                text_color: Color::WHITE,
+                border: Border::default(),
+                shadow: Shadow::default(),
+                snap: false,
+            }),
+            button(text("×").size(15).color(Color::from_rgb8(130, 130, 136)))
+                .padding([0, 5])
+                .on_press(Message::CloseTab(index))
+                .style(|_theme, status| iced::widget::button::Style {
+                    background: (status == iced::widget::button::Status::Hovered)
+                        .then_some(Background::Color(Color::from_rgb8(55, 55, 58))),
+                    text_color: Color::from_rgb8(150, 150, 156),
+                    border: Border {
+                        radius: 4.0.into(),
+                        ..Border::default()
+                    },
+                    shadow: Shadow::default(),
+                    snap: false,
+                }),
         ]
-        .spacing(10),
+        .spacing(3)
+        .align_y(iced::alignment::Vertical::Center),
     )
-    .padding([10, 14])
+    .padding([0, 5])
+    .height(Length::Fixed(30.0))
     .style(move |_theme| iced::widget::container::Style {
-        background: Some(Background::Color(if active { TAB_ACTIVE_BG } else { TAB_INACTIVE_BG })),
+        background: Some(Background::Color(if active {
+            TAB_ACTIVE_BG
+        } else {
+            TAB_INACTIVE_BG
+        })),
         border: Border {
             width: if active { 1.0 } else { 0.0 },
-            radius: 10.0.into(),
-            color: if active { TAB_BORDER_BLUE } else { Color::TRANSPARENT },
+            radius: 4.0.into(),
+            color: if active {
+                TAB_BORDER_BLUE
+            } else {
+                Color::TRANSPARENT
+            },
         },
         ..Default::default()
     })
     .into()
+}
+
+fn tab_icon(title: &str) -> &'static str {
+    match title
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "java" => "☕",
+        "rs" => "◆",
+        "html" | "htm" => "◇",
+        "css" => "▧",
+        "js" => "◆",
+        "json" => "{}",
+        _ => "○",
+    }
+}
+
+fn tab_icon_color(title: &str) -> Color {
+    match title
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "java" => Color::from_rgb8(235, 143, 85),
+        "rs" => Color::from_rgb8(218, 112, 78),
+        "html" | "htm" => Color::from_rgb8(224, 105, 76),
+        "css" => Color::from_rgb8(84, 150, 222),
+        "js" => Color::from_rgb8(221, 193, 91),
+        "json" => Color::from_rgb8(208, 178, 89),
+        _ => Color::from_rgb8(152, 152, 160),
+    }
 }

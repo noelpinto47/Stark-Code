@@ -1,10 +1,10 @@
 use crate::app::state::PanelTab;
 use crate::widgets::sidebar::SidebarMessage;
 use iced::widget::text_editor;
+use portable_pty::MasterPty;
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::fmt;
-use portable_pty::MasterPty;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -15,12 +15,19 @@ pub enum Message {
     OpenPanel(PanelTab),
     ClosePanel,
     ToggleFileMenu,
+    NewFile,
+    NewJavaFile,
+    OpenFileClicked,
     OpenFolderClicked,
     FolderOpened(Option<PathBuf>),
+    OpenFileCompleted(Option<PathBuf>),
     ToggleFolder(Vec<usize>),
     OpenFile(PathBuf),
     SwitchTab(usize),
     CloseTab(usize),
+    Save,
+    SaveAsClicked,
+    SaveAsCompleted(Option<PathBuf>),
     WindowDrag,
     WindowMinimize,
     WindowMaximize,
