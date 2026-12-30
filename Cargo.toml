@@ -17,3 +17,7 @@ name = "Stark Code"
 identifier = "com.noelpinto.starkcode"
 icon = ["assets/icon.icns"]
 category = "Developer Tool"
+resources = [
+    "assets/fonts/SourceSans3-LICENSE.md",
+    "assets/fonts/SourceCodePro-LICENSE.md",
+]

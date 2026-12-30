@@ -11,7 +11,7 @@ pub fn run() -> iced::Result {
         .expect("failed to load application icon");
     let mut window_settings = window::Settings {
         icon: Some(icon),
-        decorations: !cfg!(target_os = "macos"),
+        decorations: cfg!(target_os = "macos"),
         transparent: !cfg!(target_os = "macos"),
         size: Size::new(1200.0, 680.0),
         min_size: Some(Size::new(900.0, 560.0)),
@@ -29,6 +29,10 @@ pub fn run() -> iced::Result {
         .title("Stark Code")
         .subscription(|_state| subscription::terminal_subscription())
         .window(window_settings)
+        .font(include_bytes!("../../assets/fonts/SourceSans3-Regular.otf").as_slice())
+        .font(include_bytes!("../../assets/fonts/SourceSans3-Semibold.otf").as_slice())
+        .font(include_bytes!("../../assets/fonts/SourceCodePro-Regular.otf").as_slice())
+        .default_font(iced::Font::with_name("Source Sans 3"))
         .theme(app_theme)
         .run()
 }

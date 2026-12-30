@@ -13,6 +13,9 @@ use crate::{
 
 const PANEL_BG: Color = Color::from_rgb8(27, 27, 29);
 const PANEL_BORDER: Color = Color::from_rgb8(45, 45, 48);
+const PANEL_WIDTH: f32 = 184.0;
+const PANEL_HEADER_HEIGHT: f32 = 36.0;
+const PANEL_HORIZONTAL_PADDING: u16 = 12;
 
 pub fn view(app: &AppState) -> Element<'_, Message> {
     let left_body: Element<'_, Message> = match app.selected_sidebar {
@@ -50,7 +53,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
 
     row![
         container(left_body)
-            .width(Length::Fixed(184.0))
+            .width(Length::Fixed(PANEL_WIDTH))
             .height(Length::Fill)
             .style(|_theme| iced::widget::container::Style {
                 background: Some(Background::Color(PANEL_BG)),
@@ -71,22 +74,12 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
 }
 
 fn search_panel(app: &AppState) -> Element<'_, Message> {
-    let heading = container(
-        row![
-            text("SEARCH")
-                .size(11)
-                .color(Color::from_rgb8(156, 156, 163)),
-            Space::new().width(Length::Fill),
-        ]
-        .align_y(alignment::Vertical::Center),
-    )
-    .height(Length::Fixed(36.0))
-    .padding([0, 14]);
+    let heading = section_heading("SEARCH");
 
     let input = text_input("Search file names", &app.search_query)
         .on_input(Message::SearchQueryChanged)
         .size(12)
-        .padding([8, 9])
+        .padding([8, 10])
         .style(|_theme, _status| iced::widget::text_input::Style {
             background: Background::Color(Color::from_rgb8(35, 35, 38)),
             border: Border {
@@ -145,7 +138,7 @@ fn search_panel(app: &AppState) -> Element<'_, Message> {
                     )
                     .width(Length::Fill)
                     .on_press(Message::OpenFile(path.clone()))
-                    .padding([6, 8])
+                    .padding([6, 10])
                     .style(|_theme, status| iced::widget::button::Style {
                         background: (status == button::Status::Hovered)
                             .then_some(Background::Color(Color::from_rgb8(43, 43, 46))),
@@ -171,7 +164,7 @@ fn search_panel(app: &AppState) -> Element<'_, Message> {
         container(column![input, body].spacing(10))
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding([0, 12]),
+            .padding([12, PANEL_HORIZONTAL_PADDING]),
     ]
     .into()
 }
@@ -219,17 +212,7 @@ fn tool_panel<'a>(
     action: &'a str,
     message: Message,
 ) -> Element<'a, Message> {
-    let heading = container(
-        row![
-            text(section)
-                .size(11)
-                .color(Color::from_rgb8(156, 156, 163)),
-            Space::new().width(Length::Fill),
-        ]
-        .align_y(alignment::Vertical::Center),
-    )
-    .height(Length::Fixed(36.0))
-    .padding([0, 14]);
+    let heading = section_heading(section);
 
     let action_button = button(text(action).size(12).color(Color::WHITE))
         .on_press(message)
@@ -259,26 +242,44 @@ fn tool_panel<'a>(
             .color(Color::from_rgb8(148, 148, 155)),
         action_button,
     ]
-    .spacing(12)
+    .spacing(10)
     .align_x(alignment::Horizontal::Left);
 
     column![
         heading,
-        container(content)
-            .width(Length::Fill)
-            .padding([22, 14])
-            .style(|_theme| iced::widget::container::Style {
-                background: Some(Background::Color(Color::from_rgb8(31, 31, 34))),
-                border: Border {
-                    width: 1.0,
-                    radius: 8.0.into(),
-                    color: Color::from_rgb8(48, 48, 52),
-                },
-                ..Default::default()
-            }),
+        container(
+            container(content)
+                .width(Length::Fill)
+                .padding([16, PANEL_HORIZONTAL_PADDING])
+                .style(|_theme| iced::widget::container::Style {
+                    background: Some(Background::Color(Color::from_rgb8(31, 31, 34))),
+                    border: Border {
+                        width: 1.0,
+                        radius: 8.0.into(),
+                        color: Color::from_rgb8(48, 48, 52),
+                    },
+                    ..Default::default()
+                }),
+        )
+        .width(Length::Fill)
+        .padding([0, PANEL_HORIZONTAL_PADDING]),
         Space::new().height(Length::Fill),
     ]
     .into()
+}
+
+fn section_heading<'a>(section: &'a str) -> iced::widget::Container<'a, Message> {
+    container(
+        row![
+            text(section)
+                .size(11)
+                .color(Color::from_rgb8(156, 156, 163)),
+            Space::new().width(Length::Fill),
+        ]
+        .align_y(alignment::Vertical::Center),
+    )
+    .height(Length::Fixed(PANEL_HEADER_HEIGHT))
+    .padding([0, PANEL_HORIZONTAL_PADDING])
 }
 
 #[cfg(test)]

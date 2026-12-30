@@ -1,4 +1,4 @@
-use crate::app::state::PanelTab;
+use crate::app::state::{PanelTab, SettingsSection};
 use crate::widgets::sidebar::SidebarMessage;
 use iced::widget::text_editor;
 use portable_pty::MasterPty;
@@ -11,6 +11,11 @@ pub enum Message {
     Sidebar(SidebarMessage),
     EditorEdit(text_editor::Action),
     CloseSettings,
+    SelectSettingsSection(SettingsSection),
+    SettingsSearchChanged(String),
+    DecreaseEditorFontSize,
+    IncreaseEditorFontSize,
+    ToggleEditorWordWrap,
     ToggleTerminal,
     OpenPanel(PanelTab),
     ClosePanel,

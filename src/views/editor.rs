@@ -77,7 +77,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         });
 
     if app.show_settings {
-        settings::modal(base)
+        settings::modal(base, app)
     } else if app.show_file_menu {
         stack![
             base,
@@ -158,6 +158,13 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         text_editor(&app.editor)
             .placeholder("Start typing...")
             .on_action(Message::EditorEdit)
+            .font(iced::Font::with_name("Source Code Pro"))
+            .size(app.editor_font_size as f32)
+            .wrapping(if app.editor_word_wrap {
+                iced::widget::text::Wrapping::Word
+            } else {
+                iced::widget::text::Wrapping::None
+            })
             .height(Length::Fill)
             .highlight_with::<Highlighter>(app.highlight_settings.clone(), |highlight, _theme| {
                 highlight.to_format()

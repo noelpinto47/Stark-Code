@@ -87,6 +87,14 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
 }
 
 fn tab<'a>(label: &'a str, tab: PanelTab, active: PanelTab) -> iced::widget::Button<'a, Message> {
+    let tab_width = match tab {
+        PanelTab::Problems => 82.0,
+        PanelTab::Output => 68.0,
+        PanelTab::DebugConsole => 102.0,
+        PanelTab::Terminal => 76.0,
+        PanelTab::Ports => 60.0,
+    };
+
     button(
         iced::widget::column![
             container(text(label).size(11).color(if tab == active {
@@ -104,10 +112,12 @@ fn tab<'a>(label: &'a str, tab: PanelTab, active: PanelTab) -> iced::widget::But
                     ..Default::default()
                 }),
         ]
+        .width(Length::Fill)
         .height(Length::Fill),
     )
+    .width(Length::Fixed(tab_width))
     .height(Length::Fixed(36.0))
-    .padding([0, 7])
+    .padding([0, 8])
     .on_press(Message::OpenPanel(tab))
     .style(move |_theme, status| iced::widget::button::Style {
         background: (status == iced::widget::button::Status::Hovered)

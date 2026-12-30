@@ -25,8 +25,8 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         ]
         .align_y(alignment::Vertical::Center),
     )
-    .height(Length::Fixed(38.0))
-    .padding([0, 10])
+    .height(Length::Fixed(36.0))
+    .padding([0, 12])
     .style(|_theme| iced::widget::container::Style {
         background: Some(Background::Color(EXPLORER_HEADER_BG)),
         ..Default::default()
@@ -91,7 +91,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             container(empty_state)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding([28, 16])
+                .padding([24, 12])
                 .center_x(Length::Fill),
         );
     }

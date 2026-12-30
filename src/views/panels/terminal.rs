@@ -81,7 +81,7 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         scrollable(
             text(&app.terminal_output)
                 .size(12)
-                .font(iced::Font::MONOSPACE)
+                .font(iced::Font::with_name("Source Code Pro"))
                 .color(TEXT_COLOR),
         )
         .height(Length::Fill)
@@ -90,12 +90,15 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
     };
 
     let prompt = row![
-        text("❯").size(13).font(iced::Font::MONOSPACE).color(GREEN),
+        text("❯")
+            .size(13)
+            .font(iced::Font::with_name("Source Code Pro"))
+            .color(GREEN),
         text_input("Enter a command", &app.terminal_input)
             .on_input(Message::TerminalInputChanged)
             .on_submit(Message::TerminalInputSubmit)
             .size(12)
-            .font(iced::Font::MONOSPACE)
+            .font(iced::Font::with_name("Source Code Pro"))
             .padding([6, 0])
             .style(|_theme, _status| iced::widget::text_input::Style {
                 background: Background::Color(Color::TRANSPARENT),

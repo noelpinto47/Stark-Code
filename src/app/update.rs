@@ -43,6 +43,31 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
 
+        Message::SelectSettingsSection(section) => {
+            app.settings_section = section;
+            Task::none()
+        }
+
+        Message::SettingsSearchChanged(query) => {
+            app.settings_search = query;
+            Task::none()
+        }
+
+        Message::DecreaseEditorFontSize => {
+            app.editor_font_size = app.editor_font_size.saturating_sub(1).max(10);
+            Task::none()
+        }
+
+        Message::IncreaseEditorFontSize => {
+            app.editor_font_size = app.editor_font_size.saturating_add(1).min(28);
+            Task::none()
+        }
+
+        Message::ToggleEditorWordWrap => {
+            app.editor_word_wrap = !app.editor_word_wrap;
+            Task::none()
+        }
+
         Message::ToggleTerminal => {
             app.show_panel = true;
             app.active_panel = PanelTab::Terminal;

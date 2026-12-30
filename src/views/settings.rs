@@ -1,18 +1,24 @@
 use iced::{
-    alignment,
-    widget::{button, column, container, mouse_area, opaque, row, scrollable, stack, text, Space},
-    Background, Border, Color, Element, Length, Shadow,
+    Background, Border, Color, Element, Length, Shadow, alignment,
+    widget::text_input,
+    widget::{Space, button, column, container, mouse_area, opaque, row, scrollable, stack, text},
 };
 
-use crate::app::message::Message;
+use crate::app::{
+    message::Message,
+    state::{AppState, SettingsSection},
+};
 
 const SCRIM_BG: Color = Color::from_rgba8(0, 0, 0, 0.55);
-const MODAL_BG: Color = Color::from_rgb8(10, 10, 20);
-const BORDER: Color = Color::from_rgb8(45, 45, 54);
-const MUTED: Color = Color::from_rgb8(150, 150, 160);
-const INPUT_BG: Color = Color::from_rgb8(28, 28, 34);
+const MODAL_BG: Color = Color::from_rgb8(24, 24, 26);
+const CARD_BG: Color = Color::from_rgb8(31, 31, 34);
+const BORDER: Color = Color::from_rgb8(45, 45, 48);
+const MUTED: Color = Color::from_rgb8(143, 143, 151);
+const INPUT_BG: Color = Color::from_rgb8(35, 35, 38);
+const BLUE: Color = Color::from_rgb8(48, 116, 210);
+const TEXT: Color = Color::from_rgb8(224, 224, 229);
 
-pub fn modal<'a>(base: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+pub fn modal<'a>(base: impl Into<Element<'a, Message>>, app: &'a AppState) -> Element<'a, Message> {
     stack![
         base.into(),
         mouse_area(
@@ -28,7 +34,7 @@ pub fn modal<'a>(base: impl Into<Element<'a, Message>>) -> Element<'a, Message> 
                 })
         )
         .on_press(Message::CloseSettings),
-        container(opaque(panel()))
+        container(opaque(panel(app)))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -37,87 +43,104 @@ pub fn modal<'a>(base: impl Into<Element<'a, Message>>) -> Element<'a, Message> 
     .into()
 }
 
-fn panel<'a>() -> Element<'a, Message> {
+fn panel<'a>(app: &'a AppState) -> Element<'a, Message> {
     let header = row![
-        text("Settings").size(24),
+        column![
+            text("Settings").size(23).color(TEXT),
+            text("Personalize your editor and workspace.")
+                .size(12)
+                .color(MUTED),
+        ]
+        .spacing(4),
         container(
-            button(text("✕").size(16))
+            button(text("×").size(20))
                 .on_press(Message::CloseSettings)
-                .style(|_theme, _status| iced::widget::button::Style {
-                    background: None,
-                    text_color: Color::from_rgb8(190, 190, 200),
-                    border: Border {
-                        width: 0.0,
-                        radius: 8.0.into(),
-                        color: Color::TRANSPARENT,
-                    },
-                    shadow: Shadow::default(),
-                    snap: false,
-                })
+                .padding([3, 8])
+                .style(quiet_button_style)
         )
         .width(Length::Fill)
         .align_x(alignment::Horizontal::Right)
     ]
     .align_y(alignment::Vertical::Center);
 
-    let search = container(text("Search settings").size(14).color(MUTED))
+    let search = text_input("Search settings", &app.settings_search)
+        .on_input(Message::SettingsSearchChanged)
+        .size(13)
         .padding([10, 12])
-        .width(Length::Fill)
-        .style(|_theme| iced::widget::container::Style {
-            background: Some(Background::Color(INPUT_BG)),
-            text_color: None,
+        .style(|_theme, status| iced::widget::text_input::Style {
+            background: Background::Color(INPUT_BG),
             border: Border {
                 width: 1.0,
                 radius: 8.0.into(),
-                color: BORDER,
+                color: if matches!(status, text_input::Status::Focused { .. }) {
+                    BLUE
+                } else {
+                    BORDER
+                },
             },
-            shadow: Shadow::default(),
-            snap: false,
+            icon: MUTED,
+            placeholder: Color::from_rgb8(126, 126, 133),
+            value: TEXT,
+            selection: Color::from_rgb8(54, 116, 210),
         });
 
-    let left_nav = container(
-        column![
-            text("Text Editor").size(14).color(MUTED),
-            text("Packages").size(14).color(MUTED),
-        ]
-        .spacing(14)
-    )
-    .width(Length::Fixed(220.0));
-
-    let right_content = scrollable(
-        column![
-            setting_item("Editor: Font Size", "14"),
-            setting_item("Editor: Default Formatter", "None"),
-            setting_item("Editor: Font Family", "'Readex Pro', 'Courier New'"),
-            setting_item("Editor: Word Wrap", "on"),
-        ]
-        .spacing(24)
-    );
+    let left_nav = column![
+        text("PREFERENCES").size(10).color(MUTED),
+        nav_item(
+            "Aa",
+            "Text Editor",
+            SettingsSection::TextEditor,
+            app.settings_section
+        ),
+        nav_item(
+            "◐",
+            "Appearance",
+            SettingsSection::Appearance,
+            app.settings_section
+        ),
+        nav_item(
+            "⌂",
+            "Workspace",
+            SettingsSection::Workspace,
+            app.settings_section
+        ),
+    ]
+    .spacing(7);
 
     container(
         column![
             header,
             search,
             row![
-                left_nav,
-                container(right_content)
+                container(left_nav)
+                    .width(Length::Fixed(184.0))
+                    .padding([8, 0]),
+                container(Space::new())
+                    .width(Length::Fixed(1.0))
+                    .height(Length::Fill)
+                    .style(|_theme| iced::widget::container::Style {
+                        background: Some(Background::Color(BORDER)),
+                        ..Default::default()
+                    }),
+                container(section_content(app))
                     .width(Length::Fill)
-                    .padding(20),
+                    .height(Length::Fill)
+                    .padding([4, 8]),
             ]
-            .spacing(24)
+            .spacing(18)
             .height(Length::Fill),
         ]
-        .spacing(20)
+        .spacing(17),
     )
-    .width(Length::Fixed(1100.0))
-    .height(Length::Fixed(720.0))
+    .width(Length::Fixed(960.0))
+    .height(Length::Fixed(580.0))
     .padding(24)
     .style(|_theme| iced::widget::container::Style {
         background: Some(Background::Color(MODAL_BG)),
-        text_color: Some(Color::WHITE),
+        text_color: Some(TEXT),
         border: Border {
             width: 1.0,
-            radius: 14.0.into(),
+            radius: 16.0.into(),
             color: BORDER,
         },
         shadow: Shadow::default(),
@@ -126,25 +149,307 @@ fn panel<'a>() -> Element<'a, Message> {
     .into()
 }
 
-fn setting_item<'a>(label: &'a str, value: &'a str) -> iced::widget::Container<'a, Message> {
-    container(
+fn section_content(app: &AppState) -> Element<'static, Message> {
+    let (title, subtitle, cards) = match app.settings_section {
+        SettingsSection::TextEditor => {
+            let mut cards = Vec::new();
+            if matches_query(&app.settings_search, "font size", "editor text size") {
+                cards.push(preference_card(
+                    "Font size",
+                    "Adjust the size of text in the editor.",
+                    font_size_control(app.editor_font_size),
+                ));
+            }
+            if matches_query(&app.settings_search, "word wrap", "wrap long lines") {
+                cards.push(preference_card(
+                    "Word wrap",
+                    "Wrap long lines to fit within the editor.",
+                    toggle_control(app.editor_word_wrap, Message::ToggleEditorWordWrap),
+                ));
+            }
+            (
+                "Text Editor",
+                "Configure how code is displayed and edited.",
+                cards,
+            )
+        }
+        SettingsSection::Appearance => {
+            let cards = matches_query(&app.settings_search, "color theme", "dark interface")
+                .then(|| {
+                    vec![preference_card(
+                        "Color theme",
+                        "Stark Code currently uses its dark theme.",
+                        theme_preview(),
+                    )]
+                })
+                .unwrap_or_default();
+            (
+                "Appearance",
+                "Choose the look and feel of your workspace.",
+                cards,
+            )
+        }
+        SettingsSection::Workspace => {
+            let cards = matches_query(&app.settings_search, "workspace folder", "open folder")
+                .then(|| {
+                    let description = app
+                        .workspace_root
+                        .as_ref()
+                        .map(|path| format!("Current folder: {}", path.display()))
+                        .unwrap_or_else(|| "No folder is open yet.".to_string());
+                    vec![preference_card(
+                        "Workspace folder",
+                        description,
+                        action_control("Open Folder", Message::OpenFolderClicked),
+                    )]
+                })
+                .unwrap_or_default();
+            (
+                "Workspace",
+                "Manage the folder you are currently working in.",
+                cards,
+            )
+        }
+    };
+
+    let content: Element<'static, Message> = if cards.is_empty() {
+        container(
+            column![
+                text("No settings match your search.").size(14).color(TEXT),
+                text("Try another term or clear the search field.")
+                    .size(12)
+                    .color(MUTED),
+            ]
+            .spacing(6)
+            .align_x(alignment::Horizontal::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(160.0))
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .into()
+    } else {
+        column(cards).spacing(12).into()
+    };
+
+    scrollable(
         column![
-            text(label).size(18),
-            container(text(value).size(14))
-                .padding([8, 10])
-                .width(Length::Fixed(240.0))
-                .style(|_theme| iced::widget::container::Style {
-                    background: Some(Background::Color(INPUT_BG)),
-                    text_color: Some(Color::WHITE),
-                    border: Border {
-                        width: 1.0,
-                        radius: 6.0.into(),
-                        color: BORDER,
-                    },
-                    shadow: Shadow::default(),
-                    snap: false,
-                }),
+            column![
+                text(title).size(20).color(TEXT),
+                text(subtitle).size(12).color(MUTED),
+            ]
+            .spacing(6),
+            container(content).width(Length::Fill),
         ]
-        .spacing(8)
+        .spacing(18),
     )
+    .height(Length::Fill)
+    .into()
+}
+
+fn matches_query(query: &str, title: &str, description: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || title.to_lowercase().contains(&query)
+        || description.to_lowercase().contains(&query)
+}
+
+fn nav_item(
+    icon: &'static str,
+    label: &'static str,
+    section: SettingsSection,
+    selected: SettingsSection,
+) -> iced::widget::Button<'static, Message> {
+    let active = section == selected;
+    button(
+        row![
+            text(icon).size(13).color(if active { BLUE } else { MUTED }),
+            text(label)
+                .size(13)
+                .color(if active { TEXT } else { MUTED }),
+        ]
+        .spacing(10)
+        .align_y(alignment::Vertical::Center),
+    )
+    .width(Length::Fill)
+    .padding([9, 10])
+    .on_press(Message::SelectSettingsSection(section))
+    .style(move |_theme, status| iced::widget::button::Style {
+        background: (active || status == button::Status::Hovered).then_some(Background::Color(
+            if active {
+                Color::from_rgb8(37, 37, 41)
+            } else {
+                Color::from_rgb8(43, 43, 47)
+            },
+        )),
+        text_color: TEXT,
+        border: Border {
+            radius: 7.0.into(),
+            ..Border::default()
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    })
+}
+
+fn preference_card(
+    title: &'static str,
+    description: impl Into<String>,
+    control: Element<'static, Message>,
+) -> Element<'static, Message> {
+    container(
+        row![
+            column![
+                text(title).size(14).color(TEXT),
+                text(description.into())
+                    .size(12)
+                    .color(MUTED)
+                    .wrapping(iced::widget::text::Wrapping::Word),
+            ]
+            .spacing(5)
+            .width(Length::Fill),
+            control,
+        ]
+        .spacing(16)
+        .align_y(alignment::Vertical::Center),
+    )
+    .width(Length::Fill)
+    .padding([14, 14])
+    .style(|_theme| iced::widget::container::Style {
+        background: Some(Background::Color(CARD_BG)),
+        text_color: Some(TEXT),
+        border: Border {
+            width: 1.0,
+            radius: 10.0.into(),
+            color: BORDER,
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    })
+    .into()
+}
+
+fn font_size_control(size: u16) -> Element<'static, Message> {
+    row![
+        control_button("−", Message::DecreaseEditorFontSize, false),
+        container(text(format!("{size} px")).size(12).color(TEXT))
+            .width(Length::Fixed(60.0))
+            .padding([8, 10])
+            .center_x(Length::Fill)
+            .style(input_style),
+        control_button("+", Message::IncreaseEditorFontSize, false),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Center)
+    .into()
+}
+
+fn toggle_control(enabled: bool, message: Message) -> Element<'static, Message> {
+    control_button(if enabled { "On" } else { "Off" }, message, enabled).into()
+}
+
+fn action_control(label: &'static str, message: Message) -> Element<'static, Message> {
+    control_button(label, message, true).into()
+}
+
+fn theme_preview() -> Element<'static, Message> {
+    row![
+        container(Space::new())
+            .width(Length::Fixed(14.0))
+            .height(Length::Fixed(14.0))
+            .style(|_theme| iced::widget::container::Style {
+                background: Some(Background::Color(Color::from_rgb8(37, 37, 41))),
+                border: Border {
+                    width: 1.0,
+                    radius: 4.0.into(),
+                    color: Color::from_rgb8(61, 61, 66),
+                },
+                ..Default::default()
+            }),
+        text("Dark").size(12).color(TEXT),
+        container(
+            text("Current")
+                .size(10)
+                .color(Color::from_rgb8(126, 170, 230))
+        )
+        .padding([4, 7])
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(Color::from_rgb8(37, 37, 41))),
+            border: Border {
+                radius: 5.0.into(),
+                ..Border::default()
+            },
+            ..Default::default()
+        }),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center)
+    .into()
+}
+
+fn control_button(
+    label: &'static str,
+    message: Message,
+    accent: bool,
+) -> iced::widget::Button<'static, Message> {
+    button(
+        text(label)
+            .size(12)
+            .color(if accent { Color::WHITE } else { TEXT }),
+    )
+    .on_press(message)
+    .padding([7, 11])
+    .style(move |_theme, status| iced::widget::button::Style {
+        background: Some(
+            if accent {
+                if status == button::Status::Hovered {
+                    Color::from_rgb8(62, 128, 218)
+                } else {
+                    BLUE
+                }
+            } else if status == button::Status::Hovered {
+                Color::from_rgb8(43, 43, 47)
+            } else {
+                INPUT_BG
+            }
+            .into(),
+        ),
+        text_color: TEXT,
+        border: Border {
+            width: 1.0,
+            radius: 6.0.into(),
+            color: if accent { BLUE } else { BORDER },
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    })
+}
+
+fn input_style(_theme: &iced::Theme) -> iced::widget::container::Style {
+    iced::widget::container::Style {
+        background: Some(Background::Color(INPUT_BG)),
+        text_color: Some(TEXT),
+        border: Border {
+            width: 1.0,
+            radius: 6.0.into(),
+            color: BORDER,
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    }
+}
+
+fn quiet_button_style(_theme: &iced::Theme, status: button::Status) -> iced::widget::button::Style {
+    iced::widget::button::Style {
+        background: (status == button::Status::Hovered)
+            .then_some(Background::Color(Color::from_rgb8(43, 43, 47))),
+        text_color: Color::from_rgb8(190, 190, 200),
+        border: Border {
+            width: 0.0,
+            radius: 8.0.into(),
+            color: Color::TRANSPARENT,
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    }
 }

@@ -18,11 +18,22 @@ pub enum PanelTab {
     Ports,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsSection {
+    TextEditor,
+    Appearance,
+    Workspace,
+}
+
 pub struct AppState {
     pub editor: text_editor::Content,
     pub sidebar_open: bool,
     pub selected_sidebar: SidebarItem,
     pub show_settings: bool,
+    pub settings_section: SettingsSection,
+    pub settings_search: String,
+    pub editor_font_size: u16,
+    pub editor_word_wrap: bool,
     pub show_panel: bool,
     pub active_panel: PanelTab,
     pub file_tree: Vec<FileNode>,
@@ -50,6 +61,10 @@ impl Default for AppState {
             sidebar_open: true,
             selected_sidebar: SidebarItem::Files,
             show_settings: false,
+            settings_section: SettingsSection::TextEditor,
+            settings_search: String::new(),
+            editor_font_size: 14,
+            editor_word_wrap: true,
             show_panel: true,
             active_panel: PanelTab::Terminal,
             file_tree: Vec::new(),
