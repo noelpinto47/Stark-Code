@@ -37,6 +37,10 @@ As AI writes more code, the hard part of software development shifts from typing
 | Logic graph extraction | 📋 Planned |
 | Flowchart/hierarchy view | 📋 Planned |
 
+## Development
+
+See [BUILDING.md](BUILDING.md) for prerequisites and instructions for building, running, and checking the project.
+
 ## Renaming checklist (Codet → Stark Code)
 
 Tracking the rename in the project itself — delete this section once done.
