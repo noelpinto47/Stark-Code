@@ -1,9 +1,5 @@
 # Stark Code
 
-*(tangent from [Codet](https://github.com/noelpinto47/Codet) — renaming in progress, see checklist below)*
-
-<img src="https://github.com/noelpinto47/Codet/blob/main/assets/icon.png" alt="Stark Code icon" width="240" />
-
 **Stark Code** is an IDE where you write code exactly as you would anywhere else — no new syntax, no DSL to learn — but can also see it at a much higher level: a flowchart or hierarchy, derived straight from the real code, that shows how the logic connects.
 
 > ⚠️ **Status: Under active development.** Stark Code is a tangent from the Codet project — early-stage, not feature-complete. Expect frequent changes.
