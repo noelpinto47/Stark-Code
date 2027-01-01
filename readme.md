@@ -8,6 +8,8 @@
 
 A fast, focused development environment designed to stay out of your way.
 
+Website: [stark-code.lovable.app](https://stark-code.lovable.app)
+
 Java support is provided by the built-in Java Package. Install a JDK with both `java` and `javac`; Stark Code checks `JAVA_HOME`, `PATH`, and common platform JDK locations. If your JDK is not detected, open the Java Package settings and use **Browse for JDK...** to select its home folder. You can also select among detected JDKs there.
 
 New Java files include a `main` method and `Hello World` output. Creating a `.java` file inside a workspace folder uses that folder as the package name and derives the class name from the filename.
