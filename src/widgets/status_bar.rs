@@ -1,6 +1,6 @@
 use crate::app::{
     message::Message,
-    state::{AppState, PanelTab},
+    state::AppState,
 };
 use crate::theme;
 use crate::widgets::icons::{self, Icon};
@@ -15,12 +15,6 @@ const STATUS_TEXT: Color = theme::TEXT_MUTED;
 const STATUS_ACCENT: Color = theme::TEXT;
 
 pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
-    let branch = app
-        .workspace_root
-        .as_ref()
-        .and_then(|root| root.file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "No Folder".to_string());
     let is_dirty = app
         .open_tabs
         .get(app.active_tab_index)
@@ -37,48 +31,10 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         status_label("").into()
     };
 
-    let (error_count, warning_count) = diagnostic_counts(app);
-    let mut left = row![
-        status_button(
-            Icon::FolderOpen,
-            branch,
-            Some(STATUS_ACCENT),
-            Message::OpenFolderClicked,
-        ),
-        save_state,
-    ]
-    .spacing(5)
-    .align_y(alignment::Vertical::Center);
-    if active_java_file(app) && error_count == 0 && warning_count == 0 {
-        left = left.push(status_button(
-            Icon::CircleCheck,
-            "",
-            Some(Color::from_rgb8(105, 179, 127)),
-            Message::OpenPanel(PanelTab::Problems),
-        ));
-    }
-    let left = left
-        .push(status_button(
-            Icon::CircleX,
-            error_count.to_string(),
-            Some(Color::from_rgb8(205, 132, 132)),
-            Message::OpenPanel(PanelTab::Problems),
-        ))
-        .push(status_button(
-            Icon::Triangle,
-            warning_count.to_string(),
-            Some(STATUS_TEXT),
-            Message::OpenPanel(PanelTab::Problems),
-        ));
+    let mut left = row![];
+    left = left.push(save_state);
 
-    let right = row![
-        status_label("Spaces: 4"),
-        status_label("UTF-8"),
-        status_label("LF"),
-    ]
-    .spacing(5)
-    .align_y(alignment::Vertical::Center);
-    let mut right = right;
+    let mut right = row![];
     if let Some(label) = active_jdk_label(app) {
         right = right.push(status_button(
             Icon::CodeXml,
@@ -141,36 +97,6 @@ fn active_jdk_label(app: &AppState) -> Option<String> {
         .map(|version| format!("JDK {version}"))
 }
 
-fn diagnostic_counts(app: &AppState) -> (usize, usize) {
-    app.problems
-        .iter()
-        .fold((0, 0), |(errors, warnings), diagnostic| {
-            if diagnostic.severity.eq_ignore_ascii_case("error") {
-                (errors + 1, warnings)
-            } else if diagnostic
-                .severity
-                .to_ascii_lowercase()
-                .ends_with("warning")
-            {
-                (errors, warnings + 1)
-            } else {
-                (errors, warnings)
-            }
-        })
-}
-
-fn active_java_file(app: &AppState) -> bool {
-    app.packages.is_enabled("java")
-        && app.open_tabs.get(app.active_tab_index).is_some_and(|tab| {
-            tab.path
-                .as_deref()
-                .unwrap_or_else(|| std::path::Path::new(&tab.label))
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("java"))
-        })
-}
-
 fn status_label(label: impl Into<String>) -> iced::widget::Container<'static, Message> {
     container(text(label.into()).size(10).color(STATUS_TEXT))
         .padding([4, 7])
@@ -180,8 +106,7 @@ fn status_label(label: impl Into<String>) -> iced::widget::Container<'static, Me
 
 #[cfg(test)]
 mod tests {
-    use super::{active_java_file, active_jdk_label, diagnostic_counts};
-    use crate::packages::Diagnostic;
+    use super::active_jdk_label;
     use crate::{app::state::AppState, models::open_tab::OpenTab};
     use std::path::PathBuf;
 
@@ -224,33 +149,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn status_counts_live_errors_and_warnings_for_java() {
-        let mut app = AppState::default();
-        app.open_tabs.push(OpenTab::untitled(1));
-        app.open_tabs[0].label = "Main.java".to_string();
-
-        assert!(active_java_file(&app));
-        assert_eq!(diagnostic_counts(&app), (0, 0));
-
-        app.problems = vec![
-            Diagnostic {
-                file: "Main.java".to_string(),
-                line: 1,
-                column: 1,
-                severity: "ERROR".to_string(),
-                message: "undeclared".to_string(),
-            },
-            Diagnostic {
-                file: "Main.java".to_string(),
-                line: 2,
-                column: 1,
-                severity: "MANDATORY_WARNING".to_string(),
-                message: "unused".to_string(),
-            },
-        ];
-        assert_eq!(diagnostic_counts(&app), (1, 1));
-    }
 }
 
 fn status_button(

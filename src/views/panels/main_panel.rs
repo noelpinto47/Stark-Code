@@ -21,16 +21,19 @@ const TEXT_MUTED: Color = theme::TEXT_MUTED;
 const TEXT_ACTIVE: Color = theme::TEXT;
 
 pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
-    let tabs = row![
+    let mut tabs = row![
         tab("Problems", PanelTab::Problems, app.active_panel),
         tab("Output", PanelTab::Output, app.active_panel),
         tab("Debug Console", PanelTab::DebugConsole, app.active_panel),
         tab("Terminal", PanelTab::Terminal, app.active_panel),
         Space::new().width(Length::Fill),
-        close_button(),
     ]
     .spacing(8)
     .align_y(alignment::Vertical::Center);
+    if app.active_panel == PanelTab::Terminal {
+        tabs = tabs.push(open_terminal_folder_button());
+    }
+    let tabs = tabs.push(close_button());
 
     let header = container(tabs)
         .width(Length::Fill)
@@ -241,6 +244,30 @@ fn close_button<'a>() -> iced::widget::Button<'a, Message> {
             shadow: Shadow::default(),
             snap: false,
         })
+}
+
+fn open_terminal_folder_button<'a>() -> iced::widget::Button<'a, Message> {
+    button(
+        row![
+            icons::icon(Icon::FolderOpen, TEXT_MUTED, 13.0),
+            text("Open in IDE").size(10).color(TEXT_MUTED),
+        ]
+        .spacing(5)
+        .align_y(alignment::Vertical::Center),
+    )
+    .on_press(Message::OpenTerminalFolder)
+    .padding([3, 8])
+    .style(|_theme, status| iced::widget::button::Style {
+        background: (status == iced::widget::button::Status::Hovered)
+            .then_some(Background::Color(Color::from_rgb8(47, 47, 50))),
+        text_color: TEXT_ACTIVE,
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    })
 }
 
 fn empty_state<'a>(

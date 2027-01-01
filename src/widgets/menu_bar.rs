@@ -9,7 +9,6 @@ use crate::{
     app::{message::Message, state::AppState},
     theme,
     widgets::icons::{self, Icon},
-    widgets::sidebar::{SidebarItem, SidebarMessage},
 };
 
 const TITLEBAR_BG: Color = theme::SURFACE;
@@ -29,79 +28,31 @@ const MAXIMIZE_COLOR: Color = Color::from_rgb8(40, 200, 64);
 // ── Public view ───────────────────────────────────────────────────────────────
 
 pub fn view(app: &AppState) -> Element<'_, Message> {
+    let has_workspace_or_open_file = app.has_workspace_or_open_file();
     let workspace = app
         .workspace_root
         .as_ref()
         .and_then(|path| path.file_name())
         .map(|name| name.to_string_lossy().into_owned());
-    let workspace_label = workspace.as_deref().unwrap_or("Open Folder");
     let current_file = app
         .open_tabs
         .get(app.active_tab_index)
         .map(|tab| tab.label.as_str())
         .unwrap_or("Stark Code");
     let breadcrumb = breadcrumb_text(workspace.as_deref(), current_file);
-    let has_unsaved_changes = app
-        .open_tabs
-        .get(app.active_tab_index)
-        .is_some_and(|tab| tab.dirty);
-
     let traffic_lights = window_controls();
-
-    let brand = row![
-        container(text("S").size(13).color(theme::BG))
-            .padding([3, 7])
-            .style(|_theme| iced::widget::container::Style {
-                background: Some(Background::Color(theme::ACCENT)),
-                border: Border {
-                    radius: 5.0.into(),
-                    ..Border::default()
-                },
-                ..Default::default()
-            }),
-        text("Stark Code").size(13).color(theme::TEXT),
-    ]
-    .spacing(8)
-    .align_y(alignment::Vertical::Center);
-
-    let folder_button = button(
-        row![
-            icons::icon(Icon::FolderOpen, MENU_TEXT, 14.0),
-            text(workspace_label.to_owned()).size(12).color(MENU_TEXT),
-            icons::icon(Icon::ChevronDown, MENU_TEXT, 12.0),
-        ]
-        .spacing(6)
-        .align_y(alignment::Vertical::Center),
-    )
-    .width(Length::Fixed(142.0))
-    .padding([5, 9])
-    .on_press(Message::OpenFolderClicked)
-    .style(toolbar_button_style(false));
-
-    let new_file_button = button(
-        row![
-            icons::icon(Icon::FilePlus, MENU_TEXT, 14.0),
-            text("+ New File").size(12).color(MENU_TEXT),
-            icons::icon(Icon::ChevronDown, MENU_TEXT, 11.0),
-        ]
-        .spacing(5)
-        .align_y(alignment::Vertical::Center),
-    )
-    .padding([5, 9])
-    .on_press(Message::ToggleNewFileMenu)
-    .style(toolbar_button_style(false));
 
     let can_run_java = java_run_available(app);
 
-    let mut left = row![
+    let left = row![
         traffic_lights,
-        brand,
-        menu_button("File", app.show_file_menu),
-        folder_button,
+        container(menu_button("File", app.show_file_menu))
+            .height(Length::Fill)
+            .center_y(Length::Fill),
     ]
-    .spacing(7)
-    .align_y(alignment::Vertical::Center);
-    left = left.push(new_file_button);
+        .spacing(7)
+        .height(Length::Fill)
+        .align_y(alignment::Vertical::Center);
 
     let drag_region = mouse_area(
         container(text(breadcrumb).size(12).color(theme::TEXT_MUTED))
@@ -112,23 +63,22 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
     )
     .on_press(Message::WindowDrag);
 
-    let right = row![
-        toolbar_action(Icon::Play, "Run", Message::RunActiveJava, can_run_java,)
-            .on_press_maybe(can_run_java.then_some(Message::RunActiveJava)),
-        toolbar_action(Icon::File, "Open", Message::OpenFileClicked, false),
-        toolbar_action(Icon::Save, "Save", Message::Save, has_unsaved_changes),
-        button(icons::icon(Icon::Settings, MENU_TEXT, 16.0))
-            .padding([4, 8])
-            .on_press(Message::Sidebar(SidebarMessage::Pressed(
-                SidebarItem::Settings
-            )))
-            .style(toolbar_button_style(false)),
-    ]
-    .spacing(4)
-    .align_y(alignment::Vertical::Center)
-    .padding([0, 10]);
+    let right: Element<'_, Message> = if has_workspace_or_open_file {
+        container(
+            toolbar_action(Icon::Play, "Run", Message::RunActiveJava, can_run_java)
+                .on_press_maybe(can_run_java.then_some(Message::RunActiveJava)),
+        )
+        .height(Length::Fill)
+        .padding([0, 12])
+        .center_y(Length::Fill)
+        .into()
+    } else {
+        Space::new().width(Length::Fixed(76.0)).into()
+    };
 
-    let bar = row![left, drag_region, right].align_y(alignment::Vertical::Center);
+    let bar = row![left, drag_region, right]
+        .height(Length::Fill)
+        .align_y(alignment::Vertical::Center);
 
     container(bar)
         .width(Length::Fill)

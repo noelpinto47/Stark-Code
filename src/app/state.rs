@@ -102,7 +102,7 @@ pub struct AppState {
     pub terminal_rows: u16,
     pub terminal_cols: u16,
     pub terminal_last_byte_was_cr: bool,
-    pub terminal_input: String,
+    pub terminal_pid: Option<u32>,
     pub terminal_pty: Option<Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>>,
     pub terminal_writer: Option<Arc<Mutex<Box<dyn std::io::Write + Send>>>>,
     pub workspace_root: Option<PathBuf>,
@@ -113,6 +113,12 @@ pub struct AppState {
     pub resource_processes: Vec<ProcessUsage>,
     pub completion_suggestions: Vec<CompletionSuggestion>,
     pub completion_prefix_len: usize,
+}
+
+impl AppState {
+    pub fn has_workspace_or_open_file(&self) -> bool {
+        self.workspace_root.is_some() || !self.open_tabs.is_empty()
+    }
 }
 
 impl Default for AppState {
@@ -157,7 +163,7 @@ impl Default for AppState {
             terminal_rows: 24,
             terminal_cols: 80,
             terminal_last_byte_was_cr: false,
-            terminal_input: String::new(),
+            terminal_pid: None,
             terminal_pty: None,
             terminal_writer: None,
             workspace_root: None,
@@ -175,10 +181,25 @@ impl Default for AppState {
 #[cfg(test)]
 mod tests {
     use super::{AppState, INITIAL_PANEL_HEIGHT, INITIAL_SIDEBAR_WIDTH};
+    use crate::models::open_tab::OpenTab;
+    use std::path::PathBuf;
 
     #[test]
     fn panel_starts_collapsed() {
         assert!(!AppState::default().show_panel);
+    }
+
+    #[test]
+    fn workspace_or_open_file_presence_controls_empty_startup_state() {
+        let mut app = AppState::default();
+        assert!(!app.has_workspace_or_open_file());
+
+        app.workspace_root = Some(PathBuf::from("/workspace"));
+        assert!(app.has_workspace_or_open_file());
+
+        app.workspace_root = None;
+        app.open_tabs.push(OpenTab::untitled(1));
+        assert!(app.has_workspace_or_open_file());
     }
 
     #[test]

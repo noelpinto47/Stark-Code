@@ -25,6 +25,7 @@ const TAB_INACTIVE_BG: Color = theme::BG;
 const TAB_BORDER_ACCENT: Color = theme::ACCENT;
 const TEXT_PRIMARY: Color = theme::TEXT;
 const TEXT_MUTED: Color = theme::TEXT_MUTED;
+const TAB_TITLE_MAX_CHARS: usize = 28;
 
 pub fn view(app: &AppState) -> Element<'_, Message> {
     let main_area = if app.sidebar_open {
@@ -151,34 +152,13 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         })
         .collect::<Vec<_>>();
 
-    let tab_strip = row![
-        scrollable(row(tabs).spacing(1).height(Length::Fill))
-            .direction(iced::widget::scrollable::Direction::Horizontal(
-                iced::widget::scrollable::Scrollbar::hidden(),
-            ))
-            .width(Length::Fill)
-            .height(Length::Fill),
-        tab_navigation_button(
-            Icon::ChevronLeft,
-            app.active_tab_index.saturating_sub(1),
-            !app.open_tabs.is_empty(),
-        ),
-        tab_navigation_button(
-            Icon::ChevronRight,
-            (app.active_tab_index + 1).min(app.open_tabs.len().saturating_sub(1)),
-            !app.open_tabs.is_empty(),
-        ),
-        container(Space::new())
-            .width(Length::Fixed(1.0))
-            .height(Length::Fixed(18.0))
-            .style(|_theme| iced::widget::container::Style {
-                background: Some(Background::Color(Color::from_rgb8(57, 57, 61))),
-                ..Default::default()
-            }),
-        small_action(Icon::FilePlus, Message::NewFile),
-    ]
+    let tab_strip = row![scrollable(row(tabs).spacing(1).height(Length::Fill))
+        .direction(iced::widget::scrollable::Direction::Horizontal(
+            iced::widget::scrollable::Scrollbar::hidden(),
+        ))
+        .width(Length::Fill)
+        .height(Length::Fill),]
     .align_y(alignment::Vertical::Center)
-    .spacing(6)
     .padding([0, 10]);
 
     let tabs = container(tab_strip)
@@ -195,8 +175,10 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         });
 
     let breadcrumbs = breadcrumbs(app);
-    let editor_area: Element<'_, Message> = if app.open_tabs.is_empty() {
-        welcome_editor()
+    let editor_area: Element<'_, Message> = if app.open_tabs.is_empty() && app.workspace_root.is_some() {
+        Space::new().width(Length::Fill).height(Length::Fill).into()
+    } else if app.open_tabs.is_empty() {
+        welcome_editor(false)
     } else {
         stack![
             row![
@@ -256,10 +238,16 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
             snap: false,
         });
 
-    let content = if app.show_panel {
-        column![tabs, breadcrumbs, editor, main_panel::view(app)]
+    let content = if !app.open_tabs.is_empty() {
+        if app.show_panel {
+            column![tabs, breadcrumbs, editor, main_panel::view(app)]
+        } else {
+            column![tabs, breadcrumbs, editor]
+        }
+    } else if app.show_panel {
+        column![editor, main_panel::view(app)]
     } else {
-        column![tabs, breadcrumbs, editor]
+        column![editor]
     };
 
     container(content)
@@ -279,12 +267,25 @@ fn line_number_gutter(app: &AppState) -> Element<'_, Message> {
     let line_height = font_size * 1.3;
     let rows = line_number_labels(&app.editor)
         .into_iter()
-        .map(|line| {
+        .enumerate()
+        .map(|(index, line)| {
+            let line_number = index + 1;
+            let severity = app
+                .problems
+                .iter()
+                .filter(|diagnostic| diagnostic.line == line_number as i64)
+                .map(|diagnostic| diagnostic.severity.as_str())
+                .next();
+            let color = match severity {
+                Some("ERROR") => Color::from_rgb8(230, 105, 105),
+                Some("WARNING") => Color::from_rgb8(226, 190, 105),
+                _ => TEXT_MUTED,
+            };
             container(
                 text(line)
                     .font(iced::Font::with_name("Source Code Pro"))
                     .size(font_size)
-                    .color(TEXT_MUTED),
+                    .color(color),
             )
             .width(Length::Fill)
             .height(Length::Fixed(line_height))
@@ -559,7 +560,9 @@ fn editor_command_binding(
 
 #[cfg(test)]
 mod editor_tests {
-    use super::{editor_command_binding, line_number_labels};
+    use super::{
+        TAB_TITLE_MAX_CHARS, editor_command_binding, line_number_labels, truncated_tab_title,
+    };
     use crate::app::message::Message;
     use iced::{
         keyboard::Modifiers,
@@ -619,15 +622,26 @@ mod editor_tests {
         content.perform(Action::Edit(Edit::Backspace));
         assert_eq!(line_number_labels(&content), ["1", "2"]);
     }
+
+    #[test]
+    fn tab_titles_fit_content_and_long_titles_keep_the_extension() {
+        let short_title = "Main.java";
+        assert_eq!(truncated_tab_title(short_title), short_title);
+
+        let long_title = truncated_tab_title("PairWithAnExtremelyLongTargetSumImplementation.java");
+        assert!(long_title.ends_with(".java"));
+        assert!(long_title.contains('…'));
+        assert_eq!(long_title.chars().count(), TAB_TITLE_MAX_CHARS);
+    }
 }
 
-fn welcome_editor() -> Element<'static, Message> {
+fn welcome_editor(show_actions: bool) -> Element<'static, Message> {
     let actions = row![
         welcome_action("Open File", Message::OpenFileClicked, true),
         welcome_action("Open Folder", Message::OpenFolderClicked, false),
     ]
     .spacing(0);
-    let content = column![
+    let mut content = column![
         container(text("S").size(22).color(theme::BG))
             .padding([8, 15])
             .style(|_theme| iced::widget::container::Style {
@@ -642,10 +656,12 @@ fn welcome_editor() -> Element<'static, Message> {
         text("A focused workspace for writing and exploring code.")
             .size(13)
             .color(TEXT_MUTED),
-        actions,
     ]
     .spacing(16)
     .align_x(alignment::Horizontal::Center);
+    if show_actions {
+        content = content.push(actions);
+    }
 
     container(content)
         .width(Length::Fill)
@@ -693,48 +709,6 @@ fn welcome_action(
     })
 }
 
-fn tab_navigation_button(
-    icon_name: Icon,
-    index: usize,
-    enabled: bool,
-) -> iced::widget::Button<'static, Message> {
-    button(icons::icon(
-        icon_name,
-        if enabled { TEXT_PRIMARY } else { TEXT_MUTED },
-        15.0,
-    ))
-    .on_press(Message::SwitchTab(index))
-    .padding([3, 7])
-    .style(|_theme, status| iced::widget::button::Style {
-        background: (status == button::Status::Hovered)
-            .then_some(Background::Color(Color::from_rgb8(43, 43, 46))),
-        text_color: TEXT_PRIMARY,
-        border: Border {
-            radius: 4.0.into(),
-            ..Border::default()
-        },
-        shadow: Shadow::default(),
-        snap: false,
-    })
-}
-
-fn small_action(icon_name: Icon, message: Message) -> iced::widget::Button<'static, Message> {
-    button(icons::icon(icon_name, TEXT_MUTED, 15.0))
-        .on_press(message)
-        .padding([3, 7])
-        .style(|_theme, status| iced::widget::button::Style {
-            background: (status == button::Status::Hovered)
-                .then_some(Background::Color(Color::from_rgb8(43, 43, 46))),
-            text_color: TEXT_PRIMARY,
-            border: Border {
-                radius: 4.0.into(),
-                ..Border::default()
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        })
-}
-
 fn dynamic_tab<'a>(
     title: &'a str,
     file_icon: Icon,
@@ -742,9 +716,10 @@ fn dynamic_tab<'a>(
     index: usize,
     active: bool,
 ) -> Element<'a, Message> {
+    let display_title = truncated_tab_title(title);
     let mut tab_contents = row![
         icons::icon(file_icon, tab_icon_color(title), 14.0),
-        text(title)
+        text(display_title)
             .size(12)
             .color(if active { TEXT_PRIMARY } else { TEXT_MUTED }),
     ]
@@ -756,12 +731,12 @@ fn dynamic_tab<'a>(
 
     let select = button(
         container(tab_contents)
-            .width(Length::Fill)
+            .width(Length::Shrink)
             .height(Length::Fill)
             .align_x(alignment::Horizontal::Left)
             .center_y(Length::Fill),
     )
-    .width(Length::Fill)
+    .width(Length::Shrink)
     .height(Length::Fill)
     .on_press(Message::SwitchTab(index))
     .padding([0, 8])
@@ -791,10 +766,10 @@ fn dynamic_tab<'a>(
 
     container(
         row![select, close]
-            .spacing(2)
+            .spacing(8)
             .align_y(alignment::Vertical::Center),
     )
-    .width(Length::Fixed(176.0))
+    .width(Length::Shrink)
     .height(Length::Fixed(31.0))
     .padding([0, 4])
     .style(move |_theme| iced::widget::container::Style {
@@ -815,6 +790,37 @@ fn dynamic_tab<'a>(
         ..Default::default()
     })
     .into()
+}
+
+fn truncated_tab_title(title: &str) -> String {
+    if title.chars().count() <= TAB_TITLE_MAX_CHARS {
+        return title.to_owned();
+    }
+
+    let (stem, extension) = title
+        .rsplit_once('.')
+        .filter(|(stem, _)| !stem.is_empty())
+        .unwrap_or((title, ""));
+    let suffix = if extension.is_empty() {
+        String::new()
+    } else {
+        format!(".{extension}")
+    };
+    let suffix_length = suffix.chars().count();
+    if suffix_length + 2 >= TAB_TITLE_MAX_CHARS {
+        return title
+            .chars()
+            .take(TAB_TITLE_MAX_CHARS - 1)
+            .chain(std::iter::once('…'))
+            .collect();
+    }
+
+    let stem_length = TAB_TITLE_MAX_CHARS - suffix_length - 1;
+    stem.chars()
+        .take(stem_length)
+        .chain(std::iter::once('…'))
+        .chain(suffix.chars())
+        .collect()
 }
 
 fn tab_icon_color(title: &str) -> Color {

@@ -10,7 +10,8 @@ use crate::{
 use iced::{Task, window};
 use portable_pty::PtySize;
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const TERMINAL_CELL_WIDTH: f32 = 7.2;
@@ -886,11 +887,34 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         #[cfg(not(target_os = "macos"))]
         Message::WindowClose => window::latest().and_then(window::close),
 
-        Message::TerminalStarted(pty, writer) => {
+        Message::TerminalStarted(pty, writer, process_id) => {
+            app.terminal_pid = process_id;
             app.terminal_pty = Some(pty.0); // ← .0 to unwrap PtyHandle
             app.terminal_writer = Some(writer.0); // ← .0 to unwrap WriterHandle
             if let Err(error) = resize_terminal(app) {
                 app.status_message = Some(format!("Could not resize terminal: {error}"));
+            }
+            Task::none()
+        }
+
+        Message::OpenTerminalFolder => {
+            match app.terminal_pid {
+                Some(pid) => match terminal_process_cwd(pid) {
+                    Ok(path) => {
+                        app.file_tree = build_file_nodes(&path);
+                        app.workspace_root = Some(path);
+                        app.sidebar_open = true;
+                        app.selected_sidebar = SidebarItem::Files;
+                        app.status_message = Some("Terminal folder opened in explorer".to_string());
+                    }
+                    Err(error) => {
+                        app.status_message =
+                            Some(format!("Could not open terminal folder: {error}"));
+                    }
+                },
+                None => {
+                    app.status_message = Some("Terminal process is not available yet".to_string());
+                }
             }
             Task::none()
         }
@@ -920,6 +944,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                     .any(|diagnostic| diagnostic.severity == "ERROR");
                 apply_compilation_diagnostics(app, compilation.diagnostics);
                 if has_errors {
+                    focus_first_compiler_error(app);
                     app.status_message = Some("Java compilation failed".to_string());
                     Task::none()
                 } else if !app.packages.is_enabled("java") {
@@ -967,23 +992,14 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
 
-        Message::ClearTerminal => {
-            app.terminal_parser = vt100::Parser::new(app.terminal_rows, app.terminal_cols, 1000);
-            app.terminal_last_byte_was_cr = false;
-            Task::none()
-        }
-
-        Message::TerminalInputChanged(s) => {
-            app.terminal_input = s;
-            Task::none()
-        }
-
-        Message::TerminalInputSubmit => {
-            if let Some(writer) = &app.terminal_writer {
-                let mut w = writer.lock().unwrap();
-                let _ = write!(w, "{}\n", app.terminal_input);
+        Message::TerminalInput(input) => {
+            if app.show_panel && app.active_panel == PanelTab::Terminal {
+                if let Some(writer) = &app.terminal_writer {
+                    if let Err(error) = writer.lock().unwrap().write_all(input.as_bytes()) {
+                        app.status_message = Some(format!("Could not write to terminal: {error}"));
+                    }
+                }
             }
-            app.terminal_input.clear();
             Task::none()
         }
     }
@@ -1001,6 +1017,27 @@ fn apply_compilation_diagnostics(
     app.status_message = None;
 }
 
+fn focus_first_compiler_error(app: &mut AppState) {
+    let Some(diagnostic) = app
+        .problems
+        .iter()
+        .find(|diagnostic| diagnostic.severity == "ERROR")
+    else {
+        return;
+    };
+    let line =
+        (diagnostic.line.saturating_sub(1) as usize).min(app.editor.line_count().saturating_sub(1));
+    let Some(source_line) = app.editor.line(line) else {
+        return;
+    };
+    let column =
+        (diagnostic.column.saturating_sub(1) as usize).min(source_line.text.chars().count());
+    app.editor.move_to(iced::widget::text_editor::Cursor {
+        position: iced::widget::text_editor::Position { line, column },
+        selection: None,
+    });
+}
+
 fn process_terminal_bytes(app: &mut AppState, bytes: &[u8]) {
     let mut normalized = Vec::with_capacity(bytes.len());
     for &byte in bytes {
@@ -1011,6 +1048,23 @@ fn process_terminal_bytes(app: &mut AppState, bytes: &[u8]) {
         app.terminal_last_byte_was_cr = byte == b'\r';
     }
     app.terminal_parser.process(&normalized);
+}
+
+fn terminal_process_cwd(pid: u32) -> Result<PathBuf, String> {
+    let process_id = sysinfo::Pid::from_u32(pid);
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[process_id]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_cwd(sysinfo::UpdateKind::Always),
+    );
+    let process = system
+        .process(process_id)
+        .ok_or_else(|| format!("terminal process {pid} was not found"))?;
+    process
+        .cwd()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| format!("working directory for terminal process {pid} is unavailable"))
 }
 
 fn push_editor_undo(app: &mut AppState) {
@@ -2064,6 +2118,9 @@ mod tests {
             parse_diagnostics(&failed_compile.stdout).expect("parse compiler diagnostics");
 
         let mut app = AppState::default();
+        app.editor = iced::widget::text_editor::Content::with_text(
+            "public class Broken { public static void main(String[] args) { int value = ; } }\n",
+        );
         let task = update(
             &mut app,
             Message::RunCompilationCompleted(Ok(crate::app::message::RunCompilation {
@@ -2082,6 +2139,8 @@ mod tests {
         assert!(app.problems[0].column > 0);
         assert_eq!(app.problems[0].severity, "ERROR");
         assert!(!app.problems[0].message.is_empty());
+        assert_eq!(app.editor.cursor().position.line, 0);
+        assert!(app.editor.cursor().selection.is_none());
         assert!(app.terminal_parser.screen().contents().trim().is_empty());
 
         let valid_source = source_dir.path().join("Main.java");

@@ -20,22 +20,25 @@ const TEXT_MUTED: Color = theme::TEXT_MUTED;
 const FILE_COLOR: Color = theme::TEXT_MUTED;
 
 pub fn view(app: &AppState) -> Element<'_, Message> {
-    let heading = container(
-        row![
-            text("EXPLORER").size(11).color(TEXT_MUTED),
-            iced::widget::Space::new().width(Length::Fill),
-            header_action(Icon::FilePlus, Message::NewFile),
-            header_action(Icon::Search, Message::OpenFileClicked),
-            header_action(Icon::Refresh, Message::RefreshExplorer),
-        ]
-        .align_y(alignment::Vertical::Center),
-    )
-    .height(Length::Fixed(36.0))
-    .padding([0, 12])
-    .style(|_theme| iced::widget::container::Style {
-        background: Some(Background::Color(EXPLORER_HEADER_BG)),
-        ..Default::default()
-    });
+    let mut header = row![
+        text("EXPLORER").size(11).color(TEXT_MUTED),
+        iced::widget::Space::new().width(Length::Fill),
+    ]
+    .align_y(alignment::Vertical::Center);
+    if app.workspace_root.is_some() {
+        header = header
+            .push(header_action(Icon::FilePlus, Message::NewFile))
+            .push(header_action(Icon::Search, Message::OpenFileClicked))
+            .push(header_action(Icon::Refresh, Message::RefreshExplorer));
+    }
+
+    let heading = container(header)
+        .height(Length::Fixed(36.0))
+        .padding([0, 12])
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(EXPLORER_HEADER_BG)),
+            ..Default::default()
+        });
 
     let mut content = column![heading].spacing(0);
     if let Some(root) = app.workspace_root.as_ref() {

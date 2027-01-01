@@ -32,6 +32,12 @@ pub fn run() -> iced::Result {
                 subscription::terminal_subscription(state.workspace_root.clone()),
                 subscription::window_resize_subscription(),
             ];
+            if state.show_panel
+                && state.active_panel == state::PanelTab::Terminal
+                && state.terminal_writer.is_some()
+            {
+                subscriptions.push(subscription::terminal_input_subscription());
+            }
             if state.sidebar_open
                 && state.selected_sidebar == crate::widgets::sidebar::SidebarItem::Resources
             {

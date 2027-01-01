@@ -18,6 +18,68 @@ pub fn terminal_subscription(workspace_root: Option<PathBuf>) -> Subscription<Me
     Subscription::run_with(workspace_root, pty_stream)
 }
 
+pub fn terminal_input_subscription() -> Subscription<Message> {
+    iced::event::listen_with(terminal_key_event)
+}
+
+fn terminal_key_event(
+    event: iced::Event,
+    status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    if status != iced::event::Status::Ignored {
+        return None;
+    }
+
+    let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+        key,
+        text,
+        modifiers,
+        ..
+    }) = event
+    else {
+        return None;
+    };
+
+    terminal_input_for_key(&key, text.as_deref(), modifiers).map(Message::TerminalInput)
+}
+
+fn terminal_input_for_key(
+    key: &iced::keyboard::Key,
+    text: Option<&str>,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<String> {
+    use iced::keyboard::{Key, key::Named};
+
+    let input = match key {
+        Key::Named(Named::Enter) => "\r".to_string(),
+        Key::Named(Named::Tab) => "\t".to_string(),
+        Key::Named(Named::Space) => " ".to_string(),
+        Key::Named(Named::Backspace) => "\x7f".to_string(),
+        Key::Named(Named::Delete) => "\x1b[3~".to_string(),
+        Key::Named(Named::ArrowUp) => "\x1b[A".to_string(),
+        Key::Named(Named::ArrowDown) => "\x1b[B".to_string(),
+        Key::Named(Named::ArrowRight) => "\x1b[C".to_string(),
+        Key::Named(Named::ArrowLeft) => "\x1b[D".to_string(),
+        Key::Named(Named::Home) => "\x1b[H".to_string(),
+        Key::Named(Named::End) => "\x1b[F".to_string(),
+        Key::Named(Named::Escape) => "\x1b".to_string(),
+        Key::Character(character) if modifiers.control() => {
+            let character = character.chars().next()?;
+            if character == ' ' {
+                "\0".to_string()
+            } else if character.is_ascii_alphabetic() {
+                char::from((character.to_ascii_uppercase() as u8) & 0x1f).to_string()
+            } else {
+                return None;
+            }
+        }
+        Key::Character(_) if !modifiers.logo() && !modifiers.alt() => text?.to_owned(),
+        _ => return None,
+    };
+    Some(input)
+}
+
 struct PtyShutdownGuard {
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
@@ -146,7 +208,7 @@ fn pty_stream(
 ) -> iced::futures::stream::BoxStream<'static, Message> {
     let workspace_root = workspace_root.clone();
     stream::channel(100, |mut sender: Sender<Message>| async move {
-        let (pty_arc, writer_arc, reader, _shutdown_guard) =
+        let (pty_arc, writer_arc, reader, _shutdown_guard, process_id) =
             tokio::task::spawn_blocking(move || {
                 let pty_system = NativePtySystem::default();
                 let pair = pty_system
@@ -164,6 +226,7 @@ fn pty_stream(
                     .slave
                     .spawn_command(command)
                     .expect("failed to spawn shell");
+                let process_id = child.process_id();
                 let shutdown_guard = PtyShutdownGuard {
                     killer: child.clone_killer(),
                 };
@@ -172,7 +235,7 @@ fn pty_stream(
                 let reader = pair.master.try_clone_reader().expect("reader");
                 let pty_arc = Arc::new(Mutex::new(pair.master));
                 let writer_arc = Arc::new(Mutex::new(writer));
-                (pty_arc, writer_arc, reader, shutdown_guard)
+                (pty_arc, writer_arc, reader, shutdown_guard, process_id)
             })
             .await
             .expect("PTY spawn failed");
@@ -181,6 +244,7 @@ fn pty_stream(
             .send(Message::TerminalStarted(
                 PtyHandle(pty_arc),
                 WriterHandle(writer_arc),
+                process_id,
             ))
             .await
             .is_err()
@@ -188,28 +252,28 @@ fn pty_stream(
             return;
         }
 
-        let reader = Arc::new(Mutex::new(reader));
-        loop {
-            let reader = Arc::clone(&reader);
-            let result = tokio::task::spawn_blocking(move || {
-                let mut buf = [0u8; 1024];
-                let mut r = reader.lock().unwrap();
-                r.read(&mut buf).map(|n| (n, buf))
-            })
-            .await;
-
-            match result {
-                Ok(Ok((0, _))) | Err(_) => break,
-                Ok(Ok((n, buf))) => {
-                    if sender
-                        .send(Message::TerminalBytes(buf[..n].to_vec()))
-                        .await
-                        .is_err()
-                    {
-                        break;
+        let (output_sender, mut output_receiver) = tokio::sync::mpsc::channel(32);
+        tokio::task::spawn_blocking(move || {
+            let mut reader = reader;
+            let mut buffer = [0u8; 4096];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(length) => {
+                        if output_sender
+                            .blocking_send(Message::TerminalBytes(buffer[..length].to_vec()))
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
                 }
-                Ok(Err(_)) => break,
+            }
+        });
+
+        while let Some(message) = output_receiver.recv().await {
+            if sender.send(message).await.is_err() {
+                break;
             }
         }
 
@@ -320,12 +384,14 @@ fn shell_command(shell: String, workspace_root: Option<&Path>) -> CommandBuilder
 mod tests {
     use super::{
         PtyShutdownGuard, application_processes, java_process_stream, pty_stream, shell_command,
+        terminal_input_for_key,
     };
     use crate::app::message::Message;
     use crate::app::state::AppState;
     use crate::app::update::update;
     use crate::packages::{JavaPackage, Package, compile_sources_with_java};
     use iced::futures::StreamExt;
+    use iced::keyboard::{Key, Modifiers, key::Named};
     use portable_pty::{ChildKiller, NativePtySystem, PtySize, PtySystem};
     use std::fs;
     use std::io::{Read, Write};
@@ -369,6 +435,30 @@ mod tests {
         assert_eq!(
             command.get_cwd().map(|cwd| Path::new(cwd)),
             Some(workspace_root)
+        );
+    }
+
+    #[test]
+    fn terminal_key_input_sends_shell_controls_and_printable_text() {
+        assert_eq!(
+            terminal_input_for_key(&Key::Named(Named::Enter), None, Modifiers::empty()),
+            Some("\r".to_string())
+        );
+        assert_eq!(
+            terminal_input_for_key(&Key::Character("c".into()), None, Modifiers::CTRL),
+            Some("\u{3}".to_string())
+        );
+        assert_eq!(
+            terminal_input_for_key(&Key::Character("a".into()), Some("A"), Modifiers::SHIFT),
+            Some("A".to_string())
+        );
+        assert_eq!(
+            terminal_input_for_key(&Key::Named(Named::Space), None, Modifiers::empty()),
+            Some(" ".to_string())
+        );
+        assert_eq!(
+            terminal_input_for_key(&Key::Character("q".into()), Some("q"), Modifiers::LOGO),
+            None
         );
     }
 
