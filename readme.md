@@ -4,7 +4,7 @@
   <img src="assets/icon.png" alt="Stark Code icon" width="192">
 </p>
 
-**The most lightweight IDE built in Rust!**
+**An Open-Source Lightweight IDE built in Rust!**
 
 A fast, focused development environment designed to stay out of your way.
 
@@ -15,3 +15,7 @@ Java support is provided by the built-in Java Package. Install a JDK with both `
 New Java files include a `main` method and `Hello World` output. Creating a `.java` file inside a workspace folder uses that folder as the package name and derives the class name from the filename.
 
 Packages provide language support and can be enabled or disabled in the Packages sidebar. Extensions are add-ons that can declare which Packages they need; the Extensions sidebar is ready for them, with no extensions installed yet.
+
+For Collaboration on this project: Reach out to me at noelpinto47@gmail.com .
+
+Would love for more people to work on this!
