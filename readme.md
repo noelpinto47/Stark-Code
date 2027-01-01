@@ -1,6 +1,6 @@
 # Stark Code
 
-<p align="center">
+<p align="left">
   <img src="assets/icon.png" alt="Stark Code icon" width="192">
 </p>
 
