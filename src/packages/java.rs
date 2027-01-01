@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use serde::Deserialize;
@@ -14,8 +14,6 @@ use crate::widgets::icons::Icon;
 
 const FILE_EXTENSIONS: &[&str] = &["java"];
 const COMPILER_HELPER: &str = include_str!("Helper.java");
-const JAVA_CLASS: &str =
-    "public class Main {\n\n    public static void main(String[] args) {\n\n    }\n}\n";
 const JAVA_KEYWORDS: &[&str] = &[
     "abstract",
     "assert",
@@ -270,14 +268,39 @@ impl Package for JavaPackage {
         self.active_pin.clone()
     }
 
+    fn detected_toolchains(&self) -> Vec<String> {
+        self.detected_toolchains.clone()
+    }
+
+    fn active_toolchain(&self) -> Option<String> {
+        self.active_pin.clone()
+    }
+
+    fn select_toolchain(&mut self, path: &str) -> bool {
+        let Some(toolchain) = resolve_toolchain(path) else {
+            return false;
+        };
+        if !self
+            .detected_toolchains
+            .iter()
+            .any(|candidate| candidate == path)
+        {
+            self.detected_toolchains.push(path.to_string());
+        }
+        self.active_pin = Some(toolchain.path);
+        self.active_jdk_version = Some(toolchain.version);
+        true
+    }
+
     fn suggested_save_name(&self) -> Option<&str> {
         Some("Untitled.java")
     }
 
     fn new_file(&self, index: usize) -> Option<PackageFile> {
+        let name = format!("Untitled-{index}.java");
         Some(PackageFile {
-            name: format!("Untitled-{index}.java"),
-            contents: JAVA_CLASS.to_string(),
+            contents: java_file_template(&name, None),
+            name,
         })
     }
 
@@ -696,7 +719,6 @@ fn collect_symbols(
 
 fn detect_toolchains() -> Vec<String> {
     let executable = if cfg!(windows) { "java.exe" } else { "java" };
-    let compiler = if cfg!(windows) { "javac.exe" } else { "javac" };
     let mut candidates = Vec::<PathBuf>::new();
     if let Some(java_home) = env::var_os("JAVA_HOME") {
         candidates.push(PathBuf::from(java_home).join("bin").join(executable));
@@ -705,19 +727,133 @@ fn detect_toolchains() -> Vec<String> {
         candidates.extend(env::split_paths(&path).map(|directory| directory.join(executable)));
     }
 
+    for home in common_jdk_homes() {
+        candidates.push(home.join("bin").join(executable));
+    }
+
     let mut detected = Vec::new();
     for candidate in candidates {
-        let is_jdk = candidate
-            .parent()
-            .is_some_and(|directory| directory.join(compiler).is_file());
-        if candidate.is_file() && is_jdk {
-            let display = candidate.display().to_string();
-            if !detected.contains(&display) {
-                detected.push(display);
-            }
+        let display = candidate.to_string_lossy().into_owned();
+        if candidate.is_file()
+            && resolve_toolchain(&display).is_some()
+            && !detected.contains(&display)
+        {
+            detected.push(display);
         }
     }
     detected
+}
+
+fn common_jdk_homes() -> Vec<PathBuf> {
+    let mut homes = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        for root in [
+            PathBuf::from("/Library/Java/JavaVirtualMachines"),
+            PathBuf::from("/System/Library/Java/JavaVirtualMachines"),
+        ] {
+            if let Ok(entries) = fs::read_dir(root) {
+                for entry in entries.flatten() {
+                    let home = entry.path();
+                    homes.push(home.join("Contents").join("Home"));
+                }
+            }
+        }
+        for root in [
+            PathBuf::from("/opt/homebrew/opt"),
+            PathBuf::from("/usr/local/opt"),
+        ] {
+            if let Ok(entries) = fs::read_dir(root) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name == "openjdk" || name.starts_with("openjdk@") {
+                        homes.push(entry.path());
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for root in [PathBuf::from("/usr/lib/jvm"), PathBuf::from("/usr/java")] {
+            if let Ok(entries) = fs::read_dir(root) {
+                homes.extend(entries.flatten().map(|entry| entry.path()));
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(program_files) = env::var_os("ProgramFiles") {
+        let root = PathBuf::from(program_files).join("Java");
+        if let Ok(entries) = fs::read_dir(root) {
+            homes.extend(entries.flatten().map(|entry| entry.path()));
+        }
+    }
+    homes
+}
+
+pub fn java_file_template(file_name: &str, parent_folder: Option<&Path>) -> String {
+    let class_name = pascal_case(
+        Path::new(file_name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("Main"),
+    );
+    let package_name = parent_folder
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .map(java_identifier);
+    let package_line = package_name
+        .map(|name| format!("package {name};\n\n"))
+        .unwrap_or_default();
+
+    format!(
+        "{package_line}public class {class_name} {{\n\n    public static void main(String[] args) {{\n        System.out.println(\"Hello World\");\n    }}\n}}\n"
+    )
+}
+
+fn pascal_case(value: &str) -> String {
+    let mut result = String::new();
+    let mut capitalize = true;
+    for character in value.chars() {
+        if !character.is_ascii_alphanumeric() && character != '_' && character != '$' {
+            capitalize = true;
+            continue;
+        }
+        if character == '_' || character == '$' {
+            capitalize = true;
+        } else if capitalize {
+            result.extend(character.to_uppercase());
+            capitalize = false;
+        } else {
+            result.push(character);
+        }
+    }
+    if result.is_empty() || result.as_bytes()[0].is_ascii_digit() {
+        result.insert_str(0, "Main");
+    }
+    result
+}
+
+fn java_identifier(value: &str) -> String {
+    let mut result = String::new();
+    for (index, character) in value.chars().enumerate() {
+        if character.is_ascii_alphanumeric() || character == '_' || character == '$' {
+            if index == 0 && character.is_ascii_digit() {
+                result.push('_');
+            }
+            result.push(character);
+        } else {
+            result.push('_');
+        }
+    }
+    if result.is_empty() {
+        "workspace".to_string()
+    } else {
+        if JAVA_KEYWORDS.contains(&result.as_str()) {
+            result.push('_');
+        }
+        result
+    }
 }
 
 struct ResolvedToolchain {
@@ -795,9 +931,10 @@ fn parse_javac_version(stdout: &str) -> Option<(String, Vec<u64>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{JavaPackage, parse_javac_version};
+    use super::{JavaPackage, java_file_template, parse_javac_version};
     use crate::packages::{CompletionKind, Package};
     use std::fs;
+    use std::path::Path;
 
     #[test]
     fn parses_javac_stdout_version() {
@@ -805,6 +942,16 @@ mod tests {
             parse_javac_version("javac 21.0.5\n"),
             Some(("21.0.5".to_string(), vec![21, 0, 5]))
         );
+    }
+
+    #[test]
+    fn java_template_uses_parent_package_and_pascal_case_filename() {
+        let contents =
+            java_file_template("climbing_stairs.java", Some(Path::new("CommonProblems")));
+
+        assert!(contents.starts_with("package CommonProblems;\n\npublic class ClimbingStairs"));
+        assert!(contents.contains("public static void main(String[] args)"));
+        assert!(contents.contains("System.out.println(\"Hello World\");"));
     }
 
     #[test]
@@ -819,6 +966,22 @@ mod tests {
             .expect("a discovered JDK is active");
         assert!(package.detected_toolchains.contains(active_pin));
         assert!(package.active_jdk_version().is_some());
+    }
+
+    #[test]
+    fn selecting_a_detected_toolchain_updates_the_active_compiler() {
+        let mut package = JavaPackage::default();
+        let Some(path) = package.detected_toolchains.first().cloned() else {
+            return;
+        };
+
+        assert!(package.select_toolchain(&path));
+        assert_eq!(
+            package.compiler_executable().as_deref(),
+            Some(path.as_str())
+        );
+        assert!(package.active_jdk_version().is_some());
+        assert!(!package.select_toolchain("/definitely/not/a/jdk/bin/java"));
     }
 
     #[test]

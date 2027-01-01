@@ -2,7 +2,7 @@ use crate::app::state::{ExplorerDialog, ExplorerDialogKind, PanelTab};
 use crate::app::subscription::java_process_stream;
 use crate::models::file_tree::FileNode;
 use crate::models::open_tab::OpenTab;
-use crate::packages::{compile_sources_with_java, parse_diagnostics};
+use crate::packages::{compile_sources_with_java, java_file_template, parse_diagnostics};
 use crate::{
     app::{message::Message, state::AppState},
     widgets::sidebar::{SidebarItem, SidebarMessage},
@@ -58,17 +58,10 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                 .line(cursor.position.line)
                 .map(|line| {
                     let characters = line.text.chars().collect::<Vec<_>>();
-                    let leading_whitespace = characters
+                    characters
                         .iter()
                         .take_while(|character| matches!(character, ' ' | '\t'))
-                        .collect::<String>();
-                    let cursor_column = cursor.position.column.min(characters.len());
-                    let before_cursor = characters[..cursor_column].iter().collect::<String>();
-                    if before_cursor.trim_end().ends_with('{') {
-                        format!("{leading_whitespace}{}", " ".repeat(EDITOR_INDENT_WIDTH))
-                    } else {
-                        leading_whitespace
-                    }
+                        .collect::<String>()
                 })
                 .unwrap_or_default();
             app.editor.perform(iced::widget::text_editor::Action::Edit(
@@ -399,6 +392,54 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             app.selected_package = Some(package_id);
             Task::none()
         }
+
+        Message::SelectJavaToolchain(path) => {
+            if app.packages.select_toolchain("java", &path) {
+                app.status_message = Some(format!("Selected Java toolchain: {path}"));
+            } else {
+                app.status_message = Some(format!("Could not use Java toolchain: {path}"));
+            }
+            Task::none()
+        }
+
+        Message::BrowseJavaHome => Task::perform(
+            async {
+                rfd::AsyncFileDialog::new()
+                    .set_title("Select JDK Home")
+                    .pick_folder()
+                    .await
+                    .map(|folder| folder.path().to_path_buf())
+            },
+            Message::JavaHomeSelected,
+        ),
+
+        Message::JavaHomeSelected(Some(home)) => {
+            let executable = if cfg!(windows) { "java.exe" } else { "java" };
+            let java_paths = if home.file_name().is_some_and(|name| name == "bin") {
+                vec![home.join(executable)]
+            } else {
+                vec![
+                    home.join("bin").join(executable),
+                    home.join("Contents")
+                        .join("Home")
+                        .join("bin")
+                        .join(executable),
+                ]
+            };
+            let selected_path = java_paths.into_iter().find_map(|java| {
+                let path = java.to_string_lossy().into_owned();
+                app.packages.select_toolchain("java", &path).then_some(path)
+            });
+            if let Some(path) = selected_path {
+                app.status_message = Some(format!("Selected Java toolchain: {path}"));
+            } else {
+                app.status_message =
+                    Some("Selected folder does not contain a usable JDK".to_string());
+            }
+            Task::none()
+        }
+
+        Message::JavaHomeSelected(None) => Task::none(),
 
         Message::OpenPackageSettings(package_id) => {
             app.selected_sidebar = SidebarItem::Packages;
@@ -1367,10 +1408,18 @@ fn create_file_in_folder(parent: &Path, name: &str) -> std::io::Result<std::path
     }
 
     let path = parent.join(name);
-    fs::OpenOptions::new()
+    let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)?;
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("java"))
+    {
+        use std::io::Write;
+        file.write_all(java_file_template(name, Some(parent)).as_bytes())?;
+    }
     Ok(path)
 }
 
@@ -1528,7 +1577,7 @@ mod tests {
     }
 
     #[test]
-    fn editor_newline_preserves_and_increases_nested_indentation() {
+    fn editor_newline_preserves_existing_indentation() {
         let mut app = AppState::default();
         let source = "class Main {\n    void run() {";
         let mut tab = OpenTab::untitled(1);
@@ -1544,14 +1593,14 @@ mod tests {
         });
 
         let _ = update(&mut app, Message::EditorNewline);
-        assert_eq!(app.editor.text(), format!("{source}\n        "));
+        assert_eq!(app.editor.text(), format!("{source}\n    "));
 
         let _ = update(&mut app, Message::EditorNewline);
-        assert_eq!(app.editor.text(), format!("{source}\n        \n        "));
+        assert_eq!(app.editor.text(), format!("{source}\n    \n    "));
         assert_eq!(app.open_tabs[0].draft, app.editor.text());
 
         let _ = update(&mut app, Message::EditorUndo);
-        assert_eq!(app.editor.text(), format!("{source}\n        "));
+        assert_eq!(app.editor.text(), format!("{source}\n    "));
     }
 
     #[test]
@@ -1925,6 +1974,20 @@ mod tests {
         assert!(create_file_in_folder(&nested, "notes.txt").is_err());
         assert!(create_file_in_folder(&nested, "../outside.txt").is_err());
         assert!(!directory.path().join("outside.txt").exists());
+    }
+
+    #[test]
+    fn explorer_java_creation_writes_package_and_filename_based_boilerplate() {
+        let directory = tempfile::tempdir().expect("create temporary directory");
+        let package = directory.path().join("CommonProblems");
+        std::fs::create_dir(&package).expect("create package folder");
+
+        let created =
+            create_file_in_folder(&package, "climbing_stairs.java").expect("create Java file");
+        let source = std::fs::read_to_string(created).expect("read Java boilerplate");
+
+        assert!(source.starts_with("package CommonProblems;\n\npublic class ClimbingStairs"));
+        assert!(source.contains("System.out.println(\"Hello World\");"));
     }
 
     #[test]

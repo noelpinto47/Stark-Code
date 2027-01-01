@@ -4,6 +4,8 @@
 
 A fast, focused development environment designed to stay out of your way.
 
-Java support is provided by the built-in Java Package. Install a JDK with both `java` and `javac`, then make it discoverable through `JAVA_HOME` or your `PATH`.
+Java support is provided by the built-in Java Package. Install a JDK with both `java` and `javac`; Stark Code checks `JAVA_HOME`, `PATH`, and common platform JDK locations. If your JDK is not detected, open the Java Package settings and use **Browse for JDK...** to select its home folder. You can also select among detected JDKs there.
+
+New Java files include a `main` method and `Hello World` output. Creating a `.java` file inside a workspace folder uses that folder as the package name and derives the class name from the filename.
 
 Packages provide language support and can be enabled or disabled in the Packages sidebar. Extensions are add-ons that can declare which Packages they need; the Extensions sidebar is ready for them, with no extensions installed yet.

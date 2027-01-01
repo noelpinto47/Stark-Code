@@ -336,9 +336,60 @@ fn packages_panel(app: &AppState) -> Element<'_, Message> {
                     .spacing(3),
                 )
             });
+            let toolchain_controls: Element<'_, Message> = if entry.package.id() == "java" {
+                let active = app.packages.active_toolchain("java");
+                let choices = app.packages.detected_toolchains("java").into_iter().fold(
+                    column![],
+                    |choices, path| {
+                        let selected = active.as_deref() == Some(path.as_str());
+                        let label = if selected {
+                            format!("{path} (active)")
+                        } else {
+                            path.clone()
+                        };
+                        choices.push(
+                            button(text(label).size(11).color(theme::TEXT))
+                                .width(Length::Fill)
+                                .padding([6, 8])
+                                .on_press(Message::SelectJavaToolchain(path))
+                                .style(move |_theme, status| iced::widget::button::Style {
+                                    background: Some(Background::Color(if selected {
+                                        Color::from_rgb8(48, 48, 52)
+                                    } else if status == button::Status::Hovered {
+                                        Color::from_rgb8(43, 43, 46)
+                                    } else {
+                                        theme::BG
+                                    })),
+                                    text_color: theme::TEXT,
+                                    border: Border {
+                                        width: 1.0,
+                                        radius: 5.0.into(),
+                                        color: if selected {
+                                            theme::ACCENT
+                                        } else {
+                                            Color::from_rgb8(48, 48, 52)
+                                        },
+                                    },
+                                    shadow: Shadow::default(),
+                                    snap: false,
+                                }),
+                        )
+                    },
+                );
+                column![
+                    text("Select JDK").size(10).color(theme::TEXT_MUTED),
+                    choices.spacing(4),
+                    action_button("Browse for JDK...", Message::BrowseJavaHome),
+                ]
+                .spacing(6)
+                .into()
+            } else {
+                column![].into()
+            };
             column![
                 text("PACKAGE SETTINGS").size(10).color(theme::TEXT_MUTED),
                 setting_rows,
+                toolchain_controls,
             ]
             .spacing(10)
             .into()

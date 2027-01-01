@@ -7,7 +7,9 @@ use crate::widgets::icons::Icon;
 
 #[cfg(test)]
 pub use java::JavaPackage;
-pub use java::{CompilationOutput, Diagnostic, compile_sources_with_java, parse_diagnostics};
+pub use java::{
+    CompilationOutput, Diagnostic, compile_sources_with_java, java_file_template, parse_diagnostics,
+};
 
 pub struct PackageContext;
 
@@ -56,6 +58,18 @@ pub trait Package {
 
     fn compiler_executable(&self) -> Option<String> {
         None
+    }
+
+    fn detected_toolchains(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn active_toolchain(&self) -> Option<String> {
+        None
+    }
+
+    fn select_toolchain(&mut self, _path: &str) -> bool {
+        false
     }
 
     fn suggested_save_name(&self) -> Option<&str> {
@@ -131,6 +145,28 @@ impl PackageRegistry {
         self.enabled_entries()
             .find(|entry| entry.package.id() == id)
             .and_then(|entry| entry.package.compiler_executable())
+    }
+
+    pub fn detected_toolchains(&self, id: &str) -> Vec<String> {
+        self.entries
+            .iter()
+            .find(|entry| entry.package.id() == id)
+            .map(|entry| entry.package.detected_toolchains())
+            .unwrap_or_default()
+    }
+
+    pub fn active_toolchain(&self, id: &str) -> Option<String> {
+        self.entries
+            .iter()
+            .find(|entry| entry.package.id() == id)
+            .and_then(|entry| entry.package.active_toolchain())
+    }
+
+    pub fn select_toolchain(&mut self, id: &str, path: &str) -> bool {
+        self.entries
+            .iter_mut()
+            .find(|entry| entry.package.id() == id)
+            .is_some_and(|entry| entry.package.select_toolchain(path))
     }
 
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> bool {
@@ -303,7 +339,12 @@ mod tests {
         let mut registry = PackageRegistry::with_java();
         let new_file = registry.new_file("java", 1).unwrap();
         assert_eq!(new_file.name, "Untitled-1.java");
-        assert!(new_file.contents.starts_with("public class Main"));
+        assert!(new_file.contents.starts_with("public class Untitled1"));
+        assert!(
+            new_file
+                .contents
+                .contains("System.out.println(\"Hello World\");")
+        );
         assert_eq!(
             registry.suggested_save_name(Path::new("Untitled-1.java")),
             Some("Untitled.java")
