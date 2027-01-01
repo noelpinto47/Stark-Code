@@ -1,5 +1,9 @@
 # Stark Code
 
+<p align="center">
+  <img src="assets/icon.png" alt="Stark Code icon" width="192">
+</p>
+
 **The most lightweight IDE built in Rust!**
 
 A fast, focused development environment designed to stay out of your way.
