@@ -4,7 +4,7 @@ use crate::packages::CompilationOutput;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, StreamExt};
 use iced::{Subscription, stream};
-use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
+use portable_pty::{ChildKiller, CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,16 @@ use tokio::io::AsyncReadExt;
 
 pub fn terminal_subscription(workspace_root: Option<PathBuf>) -> Subscription<Message> {
     Subscription::run_with(workspace_root, pty_stream)
+}
+
+struct PtyShutdownGuard {
+    killer: Box<dyn ChildKiller + Send + Sync>,
+}
+
+impl Drop for PtyShutdownGuard {
+    fn drop(&mut self) {
+        let _ = self.killer.kill();
+    }
 }
 
 pub fn resource_usage_subscription() -> Subscription<Message> {
@@ -136,38 +146,47 @@ fn pty_stream(
 ) -> iced::futures::stream::BoxStream<'static, Message> {
     let workspace_root = workspace_root.clone();
     stream::channel(100, |mut sender: Sender<Message>| async move {
-        let (pty_arc, writer_arc, reader) = tokio::task::spawn_blocking(move || {
-            let pty_system = NativePtySystem::default();
-            let pair = pty_system
-                .openpty(PtySize {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                })
-                .expect("failed to open PTY");
+        let (pty_arc, writer_arc, reader, _shutdown_guard) =
+            tokio::task::spawn_blocking(move || {
+                let pty_system = NativePtySystem::default();
+                let pair = pty_system
+                    .openpty(PtySize {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .expect("failed to open PTY");
 
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-            let command = shell_command(shell, workspace_root.as_deref());
-            pair.slave
-                .spawn_command(command)
-                .expect("failed to spawn shell");
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+                let command = shell_command(shell, workspace_root.as_deref());
+                let child = pair
+                    .slave
+                    .spawn_command(command)
+                    .expect("failed to spawn shell");
+                let shutdown_guard = PtyShutdownGuard {
+                    killer: child.clone_killer(),
+                };
 
-            let writer = pair.master.take_writer().expect("writer");
-            let reader = pair.master.try_clone_reader().expect("reader");
-            let pty_arc = Arc::new(Mutex::new(pair.master));
-            let writer_arc = Arc::new(Mutex::new(writer));
-            (pty_arc, writer_arc, reader)
-        })
-        .await
-        .expect("PTY spawn failed");
+                let writer = pair.master.take_writer().expect("writer");
+                let reader = pair.master.try_clone_reader().expect("reader");
+                let pty_arc = Arc::new(Mutex::new(pair.master));
+                let writer_arc = Arc::new(Mutex::new(writer));
+                (pty_arc, writer_arc, reader, shutdown_guard)
+            })
+            .await
+            .expect("PTY spawn failed");
 
-        let _ = sender
+        if sender
             .send(Message::TerminalStarted(
                 PtyHandle(pty_arc),
                 WriterHandle(writer_arc),
             ))
-            .await;
+            .await
+            .is_err()
+        {
+            return;
+        }
 
         let reader = Arc::new(Mutex::new(reader));
         loop {
@@ -182,7 +201,13 @@ fn pty_stream(
             match result {
                 Ok(Ok((0, _))) | Err(_) => break,
                 Ok(Ok((n, buf))) => {
-                    let _ = sender.send(Message::TerminalBytes(buf[..n].to_vec())).await;
+                    if sender
+                        .send(Message::TerminalBytes(buf[..n].to_vec()))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
                 Ok(Err(_)) => break,
             }
@@ -293,19 +318,48 @@ fn shell_command(shell: String, workspace_root: Option<&Path>) -> CommandBuilder
 
 #[cfg(test)]
 mod tests {
-    use super::{application_processes, java_process_stream, pty_stream, shell_command};
+    use super::{
+        PtyShutdownGuard, application_processes, java_process_stream, pty_stream, shell_command,
+    };
     use crate::app::message::Message;
     use crate::app::state::AppState;
     use crate::app::update::update;
     use crate::packages::{JavaPackage, Package, compile_sources_with_java};
     use iced::futures::StreamExt;
-    use portable_pty::{NativePtySystem, PtySize, PtySystem};
+    use portable_pty::{ChildKiller, NativePtySystem, PtySize, PtySystem};
     use std::fs;
     use std::io::{Read, Write};
     use std::path::Path;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
     use sysinfo::{ProcessesToUpdate, System};
+
+    #[derive(Debug)]
+    struct TestChildKiller(Arc<AtomicBool>);
+
+    impl ChildKiller for TestChildKiller {
+        fn kill(&mut self) -> std::io::Result<()> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(Self(Arc::clone(&self.0)))
+        }
+    }
+
+    #[test]
+    fn pty_shutdown_guard_kills_shell_when_dropped() {
+        let killed = Arc::new(AtomicBool::new(false));
+        let guard = PtyShutdownGuard {
+            killer: Box::new(TestChildKiller(Arc::clone(&killed))),
+        };
+
+        drop(guard);
+
+        assert!(killed.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn terminal_command_uses_workspace_root_when_available() {
