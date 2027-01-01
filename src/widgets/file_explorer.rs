@@ -8,8 +8,9 @@ use crate::{
     app::message::Message,
     app::state::AppState,
     models::file_tree::FileNode,
+    packages::PackageRegistry,
     theme,
-    widgets::icons::{self, Icon, file_icon},
+    widgets::icons::{self, Icon},
 };
 
 const EXPLORER_BG: Color = theme::SURFACE;
@@ -61,6 +62,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
                 0,
                 vec![],
                 app.active_file_path.as_deref(),
+                &app.packages,
             ))
             .height(Length::Fill),
         );
@@ -136,18 +138,19 @@ fn render_nodes<'a>(
     depth: usize,
     path: Vec<usize>,
     active_path: Option<&'a Path>,
+    packages: &'a PackageRegistry,
 ) -> Element<'a, Message> {
     let mut col = column![] as iced::widget::Column<'_, Message>;
     for (i, node) in nodes.iter().enumerate() {
         let mut p = path.clone();
         p.push(i);
-        col = col.push(render_node(node, depth, p.clone(), active_path));
+        col = col.push(render_node(node, depth, p.clone(), active_path, packages));
         if let FileNode::Folder {
             expanded, children, ..
         } = node
         {
             if *expanded {
-                col = col.push(render_nodes(children, depth + 1, p, active_path));
+                col = col.push(render_nodes(children, depth + 1, p, active_path, packages));
             }
         }
     }
@@ -159,6 +162,7 @@ fn render_node<'a>(
     depth: usize,
     path: Vec<usize>,
     active_path: Option<&'a Path>,
+    packages: &'a PackageRegistry,
 ) -> Element<'a, Message> {
     let left_pad = (depth as u16) * 12 + 6;
 
@@ -213,7 +217,7 @@ fn render_node<'a>(
         }
 
         FileNode::File { name, path } => {
-            let icon = file_icon(name);
+            let icon = packages.file_icon(name);
             let (icon_color, label_color) = file_colors(name);
             let is_active = active_path == Some(path.as_path());
 
@@ -301,10 +305,6 @@ fn file_colors(name: &str) -> (Color, Color) {
         "html" | "htm" => (
             Color::from_rgb8(220, 100, 80),
             Color::from_rgb8(210, 150, 130),
-        ),
-        "java" => (
-            Color::from_rgb8(232, 150, 90),
-            Color::from_rgb8(221, 181, 139),
         ),
         "css" | "scss" | "sass" => (
             Color::from_rgb8(80, 140, 220),

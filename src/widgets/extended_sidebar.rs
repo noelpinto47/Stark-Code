@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Element, Length, Shadow, alignment,
-    widget::{Space, button, column, container, row, scrollable, text, text_input},
+    widget::{Space, button, column, container, mouse_area, row, scrollable, text, text_input},
 };
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ use crate::{
 
 const PANEL_BG: Color = theme::SURFACE;
 const PANEL_BORDER: Color = Color::from_rgb8(45, 45, 48);
-const PANEL_WIDTH: f32 = 184.0;
+const RESIZE_HANDLE_WIDTH: f32 = 8.0;
 const PANEL_HEADER_HEIGHT: f32 = 36.0;
 const PANEL_HORIZONTAL_PADDING: u16 = 12;
 
@@ -31,18 +31,13 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         SidebarItem::Search => search_panel(app),
         SidebarItem::Debugger => tool_panel(
             "RUN AND DEBUG",
-            "Java debugger",
-            "Create or open a Java class to prepare a debug session.",
-            "New Java File",
-            Message::NewJavaFile,
-        ),
-        SidebarItem::Packages => tool_panel(
-            "JAVA PROJECTS",
-            "Project explorer",
-            "Open a Java workspace to browse its project structure.",
+            "Debugger",
+            "No debugger is configured for this workspace.",
             "Open Folder",
             Message::OpenFolderClicked,
         ),
+        SidebarItem::Packages => packages_panel(app),
+        SidebarItem::Extensions => extensions_panel(app),
         SidebarItem::Settings => tool_panel(
             "SETTINGS",
             "Editor preferences",
@@ -54,7 +49,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
 
     row![
         container(left_body)
-            .width(Length::Fixed(PANEL_WIDTH))
+            .width(Length::Fixed(app.sidebar_width))
             .height(Length::Fill)
             .style(|_theme| iced::widget::container::Style {
                 background: Some(Background::Color(PANEL_BG)),
@@ -63,14 +58,190 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
                 shadow: Shadow::default(),
                 snap: false,
             }),
-        container("").width(1).height(Length::Fill).style(|_theme| {
-            iced::widget::container::Style {
-                background: Some(Background::Color(PANEL_BORDER)),
+        mouse_area(
+            container(
+                container(Space::new())
+                    .width(Length::Fixed(1.0))
+                    .height(Length::Fill)
+                    .style(|_theme| iced::widget::container::Style {
+                        background: Some(Background::Color(PANEL_BORDER)),
+                        ..Default::default()
+                    }),
+            )
+            .width(Length::Fixed(RESIZE_HANDLE_WIDTH))
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .style(|_theme| iced::widget::container::Style {
+                background: Some(Background::Color(PANEL_BG)),
                 ..Default::default()
-            }
-        }),
+            }),
+        )
+        .on_press(Message::SidebarResizeStarted)
+        .on_release(Message::LayoutResizeFinished)
+        .interaction(iced::mouse::Interaction::ResizingHorizontally),
     ]
     .height(Length::Fill)
+    .into()
+}
+
+fn packages_panel(app: &AppState) -> Element<'_, Message> {
+    let mut package_rows = column![];
+    for entry in app.packages.entries() {
+        let selected = app.selected_package.as_deref() == Some(entry.package.id());
+        let package_id = entry.package.id().to_string();
+        let package_enabled = entry.enabled;
+        package_rows = package_rows.push(
+            row![
+                button(
+                    column![
+                        text(entry.name).size(13).color(theme::TEXT),
+                        text(entry.description).size(11).color(theme::TEXT_MUTED),
+                    ]
+                    .spacing(3),
+                )
+                .width(Length::Fill)
+                .on_press(Message::SelectPackage(package_id.clone()))
+                .padding([8, 9])
+                .style(move |_theme, status| iced::widget::button::Style {
+                    background: Some(Background::Color(if selected {
+                        Color::from_rgb8(48, 48, 52)
+                    } else if status == button::Status::Hovered {
+                        Color::from_rgb8(43, 43, 46)
+                    } else {
+                        theme::BG
+                    })),
+                    text_color: theme::TEXT,
+                    border: Border {
+                        width: 1.0,
+                        radius: 6.0.into(),
+                        color: if selected {
+                            theme::ACCENT
+                        } else {
+                            Color::from_rgb8(48, 48, 52)
+                        },
+                    },
+                    shadow: Shadow::default(),
+                    snap: false,
+                }),
+                action_button(
+                    if package_enabled { "Disable" } else { "Enable" },
+                    Message::TogglePackage(package_id),
+                ),
+            ],
+        );
+    }
+
+    let details: Element<'_, Message> = app
+        .selected_package
+        .as_deref()
+        .and_then(|selected_id| {
+            app.packages
+                .entries()
+                .iter()
+                .find(|entry| entry.package.id() == selected_id)
+        })
+        .map(|entry| {
+            let settings = entry.package.settings();
+            let setting_rows = settings.into_iter().fold(column![], |column, setting| {
+                column.push(
+                    column![
+                        text(setting.label).size(10).color(theme::TEXT_MUTED),
+                        text(setting.value).size(11).color(theme::TEXT),
+                    ]
+                    .spacing(3),
+                )
+            });
+            column![
+                text("PACKAGE SETTINGS").size(10).color(theme::TEXT_MUTED),
+                setting_rows,
+            ]
+            .spacing(10)
+            .into()
+        })
+        .unwrap_or_else(|| {
+            text("Select a package to view its settings.")
+                .size(11)
+                .color(theme::TEXT_MUTED)
+                .into()
+        });
+
+    column![
+        section_heading("PACKAGES"),
+        container(
+            column![
+                package_rows.spacing(6),
+                container(details)
+                    .width(Length::Fill)
+                    .padding([10, 9])
+                    .style(|_theme| iced::widget::container::Style {
+                        background: Some(Background::Color(theme::BG)),
+                        border: Border {
+                            width: 1.0,
+                            radius: 6.0.into(),
+                            color: Color::from_rgb8(48, 48, 52),
+                        },
+                        ..Default::default()
+                    }),
+            ]
+            .spacing(14),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding([12, PANEL_HORIZONTAL_PADDING]),
+    ]
+    .into()
+}
+
+fn extensions_panel(app: &AppState) -> Element<'_, Message> {
+    let body: Element<'_, Message> = if app.extensions.is_empty() {
+        text("No extensions installed")
+            .size(12)
+            .color(theme::TEXT_MUTED)
+            .into()
+    } else {
+        let entries = app
+            .extensions
+            .iter()
+            .map(|extension| {
+                let unavailable = extension.unavailable_reason(&app.packages);
+                let color = if unavailable.is_some() {
+                    theme::TEXT_MUTED
+                } else {
+                    theme::TEXT
+                };
+                let mut content = column![
+                    text(&extension.name).size(13).color(color),
+                    text(&extension.description).size(11).color(theme::TEXT_MUTED),
+                ]
+                .spacing(3);
+                if let Some(reason) = unavailable {
+                    content = content.push(text(reason).size(10).color(theme::TEXT_MUTED));
+                }
+                container(content)
+                    .width(Length::Fill)
+                    .padding([8, 9])
+                    .style(|_theme| iced::widget::container::Style {
+                        background: Some(Background::Color(theme::BG)),
+                        border: Border {
+                            width: 1.0,
+                            radius: 6.0.into(),
+                            color: Color::from_rgb8(48, 48, 52),
+                        },
+                        ..Default::default()
+                    })
+                    .into()
+            })
+            .collect::<Vec<Element<'_, Message>>>();
+        column(entries).spacing(6).into()
+    };
+
+    column![
+        section_heading("EXTENSIONS"),
+        container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([12, PANEL_HORIZONTAL_PADDING]),
+    ]
     .into()
 }
 

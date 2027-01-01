@@ -2,13 +2,10 @@ use iced::{
     Background, Border, Color, Length, Shadow, alignment,
     widget::{Space, button, container, row, text},
 };
-use std::path::Path;
-
 use crate::app::{
     message::Message,
     state::{AppState, PanelTab},
 };
-use crate::highlight::language_from_path;
 use crate::theme;
 use crate::widgets::icons::{self, Icon};
 
@@ -24,17 +21,6 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         .and_then(|root| root.file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "No Folder".to_string());
-    let active_tab = app.open_tabs.get(app.active_tab_index);
-    let language = active_tab
-        .and_then(|tab| {
-            let path = tab
-                .path
-                .as_deref()
-                .unwrap_or_else(|| Path::new(&tab.label));
-            language_from_path(path)
-        })
-        .unwrap_or("Plain Text");
-
     let is_dirty = app
         .open_tabs
         .get(app.active_tab_index)
@@ -75,13 +61,7 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
     .spacing(5)
     .align_y(alignment::Vertical::Center);
 
-    let language_color = if language == "Java" {
-        Color::from_rgb8(235, 159, 102)
-    } else {
-        STATUS_TEXT
-    };
     let right = row![
-        status_label_with_icon(Icon::FileCode, language, language_color),
         status_label("Spaces: 4"),
         status_label("UTF-8"),
         status_label("LF"),
@@ -125,24 +105,6 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
 
 fn status_label(label: impl Into<String>) -> iced::widget::Container<'static, Message> {
     container(text(label.into()).size(10).color(STATUS_TEXT))
-        .padding([4, 7])
-        .height(Length::Fixed(25.0))
-        .center_y(Length::Fill)
-}
-
-fn status_label_with_icon(
-    icon_name: Icon,
-    label: impl Into<String>,
-    color: Color,
-) -> iced::widget::Container<'static, Message> {
-    container(
-        row![
-            icons::icon(icon_name, color, 12.0),
-            text(label.into()).size(10).color(color),
-        ]
-        .spacing(4)
-        .align_y(alignment::Vertical::Center),
-    )
         .padding([4, 7])
         .height(Length::Fixed(25.0))
         .center_y(Length::Fill)

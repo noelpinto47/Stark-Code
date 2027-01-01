@@ -34,16 +34,6 @@ impl OpenTab {
         }
     }
 
-    pub fn untitled_java(index: usize) -> Self {
-        Self {
-            path: None,
-            label: format!("Untitled-{}.java", index),
-            draft: String::new(),
-            saved_content: String::new(),
-            dirty: false,
-        }
-    }
-
     pub fn set_content(&mut self, content: String) {
         self.draft = content.clone();
         self.saved_content = content;

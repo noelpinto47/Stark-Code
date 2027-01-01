@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Length, Shadow, alignment,
-    widget::{Space, button, container, row, text},
+    widget::{Space, button, container, mouse_area, row, scrollable, text},
 };
 
 use crate::{
@@ -8,9 +8,10 @@ use crate::{
         message::Message,
         state::{AppState, PanelTab},
     },
+    packages::Diagnostic,
     theme,
-    widgets::icons::{self, Icon},
     views::panels::terminal,
+    widgets::icons::{self, Icon},
 };
 
 const PANEL_BG: Color = theme::SURFACE;
@@ -48,12 +49,7 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
 
     let body: iced::Element<'_, Message> = match app.active_panel {
         PanelTab::Terminal => terminal::view(app).into(),
-        PanelTab::Problems => empty_state(
-            Icon::CircleCheck,
-            "No problems detected",
-            "Diagnostics for the active file will appear here.",
-            Color::from_rgb8(105, 179, 127),
-        ),
+        PanelTab::Problems => problems_view(&app.problems),
         PanelTab::Output => empty_state(
             Icon::FileText,
             "Output is ready",
@@ -74,9 +70,32 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         ),
     };
 
-    container(iced::widget::column![header, body])
+    let resize_handle = mouse_area(
+        container(
+            container(Space::new())
+                .width(Length::Fixed(36.0))
+                .height(Length::Fixed(2.0))
+                .style(|_theme| iced::widget::container::Style {
+                    background: Some(Background::Color(PANEL_BORDER)),
+                    ..Default::default()
+                }),
+        )
         .width(Length::Fill)
-        .height(Length::Fixed(166.0))
+        .height(Length::Fixed(8.0))
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(PANEL_BG)),
+            ..Default::default()
+        }),
+    )
+    .on_press(Message::PanelResizeStarted)
+    .on_release(Message::LayoutResizeFinished)
+    .interaction(iced::mouse::Interaction::ResizingVertically);
+
+    container(iced::widget::column![resize_handle, header, body])
+        .width(Length::Fill)
+        .height(Length::Fixed(app.panel_height))
         .style(|_theme| iced::widget::container::Style {
             background: Some(Background::Color(PANEL_BG)),
             border: Border {
@@ -86,6 +105,44 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
             },
             ..Default::default()
         })
+}
+
+fn problems_view(problems: &[Diagnostic]) -> iced::Element<'_, Message> {
+    if problems.is_empty() {
+        return empty_state(
+            Icon::CircleCheck,
+            "No problems detected",
+            "Diagnostics for the active file will appear here.",
+            Color::from_rgb8(105, 179, 127),
+        );
+    }
+
+    let rows = problems.iter().fold(
+        iced::widget::Column::new().spacing(5).padding([8, 16]),
+        |rows, diagnostic| {
+            rows.push(
+                text(format!(
+                    "{}:{}:{}  {}  {}",
+                    diagnostic.file,
+                    diagnostic.line,
+                    diagnostic.column,
+                    diagnostic.severity,
+                    diagnostic.message
+                ))
+                .size(11)
+                .color(if diagnostic.severity == "ERROR" {
+                    Color::from_rgb8(230, 105, 105)
+                } else {
+                    TEXT_MUTED
+                }),
+            )
+        },
+    );
+
+    container(scrollable(rows))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 fn tab<'a>(label: &'a str, tab: PanelTab, active: PanelTab) -> iced::widget::Button<'a, Message> {

@@ -64,39 +64,54 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
     .spacing(8)
     .align_y(alignment::Vertical::Center);
 
-    let left = row![
+    let folder_button = button(
+        row![
+            icons::icon(Icon::FolderOpen, MENU_TEXT, 14.0),
+            text(workspace_label.to_owned())
+                .size(12)
+                .color(MENU_TEXT),
+            icons::icon(Icon::ChevronDown, MENU_TEXT, 12.0),
+        ]
+        .spacing(6)
+        .align_y(alignment::Vertical::Center),
+    )
+    .width(Length::Fixed(142.0))
+    .padding([5, 9])
+    .on_press(Message::OpenFolderClicked)
+    .style(toolbar_button_style(false));
+
+    let new_file_button = button(
+        row![
+            icons::icon(Icon::FilePlus, MENU_TEXT, 14.0),
+            text("+ New File").size(12).color(MENU_TEXT),
+            icons::icon(Icon::ChevronDown, MENU_TEXT, 11.0),
+        ]
+        .spacing(5)
+        .align_y(alignment::Vertical::Center),
+    )
+    .padding([5, 9])
+    .on_press(Message::ToggleNewFileMenu)
+    .style(toolbar_button_style(false));
+
+    let can_run_java = java_run_available(app);
+
+    let mut left = row![
         traffic_lights,
         brand,
         menu_button("File", app.show_file_menu),
-        button(
-            row![
-                icons::icon(Icon::FolderOpen, MENU_TEXT, 14.0),
-                text(workspace_label.to_owned())
-                    .size(12)
-                    .color(MENU_TEXT),
-                icons::icon(Icon::ChevronDown, MENU_TEXT, 12.0),
-            ]
-            .spacing(6)
-            .align_y(alignment::Vertical::Center),
-        )
-            .width(Length::Fixed(142.0))
-            .padding([5, 9])
-            .on_press(Message::OpenFolderClicked)
-            .style(toolbar_button_style(false)),
-        button(
-            row![
-                icons::icon(Icon::FilePlus, MENU_TEXT, 14.0),
-                text("Java").size(12).color(MENU_TEXT),
-            ]
-            .spacing(5)
-            .align_y(alignment::Vertical::Center),
-        )
-            .padding([5, 9])
-            .on_press(Message::NewJavaFile)
-            .style(toolbar_button_style(false)),
+        folder_button,
     ]
     .spacing(7)
     .align_y(alignment::Vertical::Center);
+    if let Some(label) = active_jdk_label(app) {
+        left = left.push(
+            button(text(label).size(11).color(MENU_TEXT))
+                .padding([5, 9])
+                .on_press(Message::OpenPackageSettings("java".to_string()))
+                .style(toolbar_button_style(false)),
+        );
+    }
+    left = left.push(new_file_button);
 
     let drag_region = mouse_area(
         container(
@@ -112,9 +127,10 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
     .on_press(Message::WindowDrag);
 
     let right = row![
+        toolbar_action(Icon::Play, "Run", Message::RunActiveJava, can_run_java,)
+            .on_press_maybe(can_run_java.then_some(Message::RunActiveJava)),
         toolbar_action(Icon::File, "Open", Message::OpenFileClicked, false),
         toolbar_action(Icon::Save, "Save", Message::Save, has_unsaved_changes),
-        toolbar_action(Icon::Terminal, "Terminal", Message::ToggleTerminal, false),
         button(icons::icon(Icon::Settings, MENU_TEXT, 16.0))
             .padding([4, 8])
             .on_press(Message::Sidebar(SidebarMessage::Pressed(
@@ -143,6 +159,21 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             snap: false,
         })
         .into()
+}
+
+fn active_jdk_label(app: &AppState) -> Option<String> {
+    app.packages
+        .active_jdk_version("java")
+        .map(|version| format!("JDK {version}"))
+}
+
+fn java_run_available(app: &AppState) -> bool {
+    app.active_file_path.as_ref().is_some_and(|path| {
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("java"))
+            && app.packages.compiler_executable("java").is_some()
+    })
 }
 
 fn breadcrumb_text(workspace: Option<&str>, current_file: &str) -> String {
@@ -180,9 +211,44 @@ pub fn file_dropdown() -> Element<'static, Message> {
         .into()
 }
 
+pub fn new_file_dropdown(app: &AppState) -> Element<'_, Message> {
+    let mut items = column![];
+    for entry in app.packages.enabled_entries() {
+        items = items.push(dropdown_button(
+            entry.package.file_icon(),
+            &format!("New {} File", entry.name),
+            Message::NewPackageFile(entry.package.id().to_string()),
+        ));
+    }
+    items = items
+        .push(separator())
+        .push(dropdown_button(
+            Icon::FileText,
+            "Plain Text File",
+            Message::NewFile,
+        ));
+
+    container(items.spacing(2).padding(4))
+        .width(Length::Fixed(200.0))
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(DROPDOWN_BG)),
+            text_color: Some(DROPDOWN_TEXT),
+            border: Border {
+                width: 1.0,
+                radius: 8.0.into(),
+                color: DROPDOWN_BORDER,
+            },
+            shadow: Shadow::default(),
+            snap: false,
+        })
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::breadcrumb_text;
+    use super::{active_jdk_label, breadcrumb_text, java_run_available};
+    use crate::app::state::AppState;
+    use std::path::PathBuf;
 
     #[test]
     fn breadcrumb_without_workspace_shows_only_the_active_file() {
@@ -202,6 +268,37 @@ mod tests {
             breadcrumb_text(Some("Lab1"), "Main.java"),
             "Lab1 / Main.java"
         );
+    }
+
+    #[test]
+    fn active_jdk_toolbar_label_tracks_java_package_availability() {
+        let mut app = AppState::default();
+        let label = active_jdk_label(&app);
+        assert_eq!(
+            label.as_deref().is_some_and(|label| label.starts_with("JDK ")),
+            app.packages.active_jdk_version("java").is_some()
+        );
+
+        app.packages.set_enabled("java", false);
+        assert_eq!(active_jdk_label(&app), None);
+
+        app.packages.set_enabled("java", true);
+        assert_eq!(active_jdk_label(&app), label);
+    }
+
+    #[test]
+    fn run_button_requires_an_active_java_file_and_enabled_package() {
+        let mut app = AppState::default();
+        assert!(!java_run_available(&app));
+
+        app.active_file_path = Some(PathBuf::from("Main.java"));
+        assert_eq!(
+            java_run_available(&app),
+            app.packages.compiler_executable("java").is_some()
+        );
+
+        app.packages.set_enabled("java", false);
+        assert!(!java_run_available(&app));
     }
 }
 
@@ -346,13 +443,13 @@ fn toolbar_button_style(
 
 fn dropdown_button(
     icon_name: Icon,
-    label: &str,
+    label: impl Into<String>,
     msg: Message,
-) -> iced::widget::Button<'_, Message> {
+) -> iced::widget::Button<'static, Message> {
     button(
         row![
             icons::icon(icon_name, DROPDOWN_TEXT, 14.0),
-            text(label).size(13).color(DROPDOWN_TEXT),
+            text(label.into()).size(13).color(DROPDOWN_TEXT),
         ]
         .spacing(8)
         .align_y(alignment::Vertical::Center),

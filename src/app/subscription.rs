@@ -1,14 +1,62 @@
 use crate::app::message::{Message, PtyHandle, WriterHandle};
-use iced::futures::{SinkExt, StreamExt};
+use crate::packages::CompilationOutput;
 use iced::futures::channel::mpsc::Sender;
+use iced::futures::{SinkExt, StreamExt};
 use iced::{Subscription, stream};
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
+use tokio::io::AsyncReadExt;
 
 pub fn terminal_subscription(workspace_root: Option<PathBuf>) -> Subscription<Message> {
     Subscription::run_with(workspace_root, pty_stream)
+}
+
+pub fn sidebar_resize_subscription() -> Subscription<Message> {
+    iced::event::listen_raw(sidebar_resize_event)
+}
+
+pub fn window_resize_subscription() -> Subscription<Message> {
+    iced::event::listen_raw(window_resize_event)
+}
+
+fn sidebar_resize_event(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            Some(Message::LayoutResizePointerMoved {
+                x: position.x,
+                y: position.y,
+            })
+        }
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+            Some(Message::LayoutResizeFinished)
+        }
+        iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::LayoutResizeFinished),
+        _ => None,
+    }
+}
+
+fn window_resize_event(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Window(iced::window::Event::Opened { size, .. })
+        | iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Message::WindowResized {
+                width: size.width,
+                height: size.height,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn pty_stream(
@@ -62,14 +110,107 @@ fn pty_stream(
             match result {
                 Ok(Ok((0, _))) | Err(_) => break,
                 Ok(Ok((n, buf))) => {
-                    let s = String::from_utf8_lossy(&buf[..n]).to_string();
-                    let _ = sender.send(Message::TerminalOutput(s)).await;
+                    let _ = sender
+                        .send(Message::TerminalBytes(buf[..n].to_vec()))
+                        .await;
                 }
                 Ok(Err(_)) => break,
             }
         }
 
         std::future::pending::<()>().await;
+    })
+    .boxed()
+}
+
+pub fn java_process_stream(
+    java: String,
+    compilation: Arc<CompilationOutput>,
+    main_class: String,
+) -> iced::futures::stream::BoxStream<'static, Message> {
+    stream::channel(100, |mut sender: Sender<Message>| async move {
+        let mut child = match tokio::process::Command::new(java)
+            .arg("-cp")
+            .arg(&compilation.output_dir)
+            .arg(main_class)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = sender
+                    .send(Message::JavaProcessFinished(Err(error.to_string())))
+                    .await;
+                return;
+            }
+        };
+
+        let Some(mut stdout) = child.stdout.take() else {
+            let _ = sender
+                .send(Message::JavaProcessFinished(Err(
+                    "Java process stdout was unavailable".to_string(),
+                )))
+                .await;
+            return;
+        };
+        let Some(mut stderr) = child.stderr.take() else {
+            let _ = sender
+                .send(Message::JavaProcessFinished(Err(
+                    "Java process stderr was unavailable".to_string(),
+                )))
+                .await;
+            return;
+        };
+
+        let mut stdout_done = false;
+        let mut stderr_done = false;
+        let mut read_error = None;
+        let mut stdout_buffer = [0; 1024];
+        let mut stderr_buffer = [0; 1024];
+        while !stdout_done || !stderr_done {
+            tokio::select! {
+                result = stdout.read(&mut stdout_buffer), if !stdout_done => {
+                    match result {
+                        Ok(0) => stdout_done = true,
+                        Ok(count) => {
+                            let _ = sender
+                                .send(Message::TerminalBytes(stdout_buffer[..count].to_vec()))
+                                .await;
+                        }
+                        Err(error) => {
+                            read_error = Some(error.to_string());
+                            stdout_done = true;
+                        }
+                    }
+                }
+                result = stderr.read(&mut stderr_buffer), if !stderr_done => {
+                    match result {
+                        Ok(0) => stderr_done = true,
+                        Ok(count) => {
+                            let _ = sender
+                                .send(Message::TerminalBytes(stderr_buffer[..count].to_vec()))
+                                .await;
+                        }
+                        Err(error) => {
+                            read_error = Some(error.to_string());
+                            stderr_done = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        let result = child
+            .wait()
+            .await
+            .map(|status| status.code())
+            .map_err(|error| error.to_string())
+            .and_then(|code| read_error.map_or(Ok(code), Err));
+        drop(compilation);
+        let _ = sender
+            .send(Message::JavaProcessFinished(result))
+            .await;
     })
     .boxed()
 }
@@ -84,8 +225,18 @@ fn shell_command(shell: String, workspace_root: Option<&Path>) -> CommandBuilder
 
 #[cfg(test)]
 mod tests {
-    use super::shell_command;
+    use super::{java_process_stream, pty_stream, shell_command};
+    use crate::app::message::Message;
+    use crate::app::state::AppState;
+    use crate::app::update::update;
+    use crate::packages::{JavaPackage, Package, compile_sources_with_java};
+    use iced::futures::StreamExt;
+    use std::fs;
+    use std::io::{Read, Write};
     use std::path::Path;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use portable_pty::{NativePtySystem, PtySize, PtySystem};
 
     #[test]
     fn terminal_command_uses_workspace_root_when_available() {
@@ -96,5 +247,269 @@ mod tests {
             command.get_cwd().map(|cwd| Path::new(cwd)),
             Some(workspace_root)
         );
+    }
+
+    #[test]
+    fn embedded_shell_reports_a_real_pty_device() {
+        let pty_system = NativePtySystem::default();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("open native PTY");
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+        let mut child = pair
+            .slave
+            .spawn_command(shell_command(shell, None))
+            .expect("spawn shell on PTY");
+        let mut writer = pair.master.take_writer().expect("take PTY writer");
+        let mut reader = pair.master.try_clone_reader().expect("clone PTY reader");
+
+        writer.write_all(b"tty\nexit\n").expect("write shell commands");
+        let mut output = Vec::new();
+        let mut buffer = [0; 1024];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => output.extend_from_slice(&buffer[..count]),
+            }
+        }
+        child.wait().expect("wait for shell to exit");
+
+        let output = String::from_utf8_lossy(&output);
+        assert!(output.contains("/dev/"), "shell output: {output}");
+        assert!(!output.contains("not a tty"), "shell output: {output}");
+    }
+
+    #[tokio::test]
+    async fn java_process_streams_output_before_the_process_exits() {
+        let package = JavaPackage::default();
+        let Some(java) = package.compiler_executable() else {
+            return;
+        };
+        let source_dir = tempfile::tempdir().expect("create source directory");
+        let source = source_dir.path().join("Main.java");
+        fs::write(
+            &source,
+            "public class Main { public static void main(String[] args) throws Exception { System.out.println(\"first\"); Thread.sleep(1600L); System.err.println(\"second\"); } }\n",
+        )
+        .expect("write Java source");
+        let compilation = compile_sources_with_java(&java, &[source]).expect("compile Java source");
+        assert!(compilation.status.success(), "{}", compilation.stderr);
+        assert!(compilation.stdout.is_empty(), "{}", compilation.stdout);
+        assert!(compilation.output_dir.join("Main.class").is_file());
+
+        let mut output = java_process_stream(java, Arc::new(compilation), "Main".to_string());
+        let started_at = Instant::now();
+        let first = output.next().await.expect("first process output");
+        assert!(
+            matches!(first, Message::TerminalBytes(ref bytes) if String::from_utf8_lossy(bytes).contains("first")),
+            "{first:?}"
+        );
+        assert!(started_at.elapsed() < Duration::from_millis(1300));
+
+        let mut app = AppState::default();
+        let _ = update(&mut app, first);
+        let remaining = output.collect::<Vec<_>>().await;
+        assert!(remaining.iter().any(
+            |message| matches!(message, Message::TerminalBytes(bytes) if String::from_utf8_lossy(bytes).contains("second"))
+        ));
+        assert!(matches!(
+            remaining.last(),
+            Some(Message::JavaProcessFinished(Ok(Some(0))))
+        ));
+        for message in remaining {
+            let _ = update(&mut app, message);
+        }
+        let contents = app.terminal_parser.screen().contents();
+        assert!(contents.contains("first"));
+        assert!(contents.contains("second"));
+        assert!(contents.contains("Process exited with code 0"));
+    }
+
+    #[tokio::test]
+    async fn pty_output_updates_terminal_grid_for_commands_and_redraws() {
+        let workspace_root = None;
+        let mut terminal = pty_stream(&workspace_root);
+        let started = tokio::time::timeout(Duration::from_secs(5), terminal.next())
+            .await
+            .expect("PTY startup timed out")
+            .expect("PTY stream ended before startup");
+        let Message::TerminalStarted(_, writer) = started else {
+            panic!("expected PTY startup message, got {started:?}");
+        };
+        writer
+            .0
+            .lock()
+            .expect("lock PTY writer")
+            .write_all(
+                b"printf 'GATE-MULTI-A\\nGATE-MULTI-B\\n'; printf 'GATE-PROGRESS 1'; sleep 0.2; printf '\\rGATE-PROGRESS 2\\n'; echo GATE-ENTER; tty; ls\n",
+            )
+            .expect("write shell sequence");
+
+        let mut app = AppState::default();
+        let completed = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let Some(message) = terminal.next().await else {
+                    panic!("PTY output stream ended");
+                };
+                if let Message::TerminalBytes(bytes) = message {
+                    let _ = update(&mut app, Message::TerminalBytes(bytes));
+                    let contents = app.terminal_parser.screen().contents();
+                    if contents.contains("GATE-MULTI-B")
+                        && contents.contains("GATE-PROGRESS 2")
+                        && contents.contains("GATE-ENTER")
+                        && contents.contains("/dev/")
+                    {
+                        break contents;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("shell output did not reach the terminal grid");
+
+        assert!(completed.contains("GATE-MULTI-A"));
+        assert!(completed.contains("GATE-MULTI-B"));
+        assert!(
+            !completed
+                .lines()
+                .any(|line| line.trim() == "GATE-PROGRESS 1")
+        );
+        assert!(completed.contains("GATE-PROGRESS 2"));
+        assert!(completed.contains("GATE-ENTER"));
+        assert!(completed.contains("/dev/"));
+        assert!(completed.contains("GATE-MULTI-B"));
+        writer
+            .0
+            .lock()
+            .expect("lock PTY writer")
+            .write_all(b"exit\n")
+            .expect("close shell");
+    }
+
+    #[tokio::test]
+    async fn panel_and_sidebar_resizes_update_pty_and_terminal_grid_dimensions() {
+        let workspace_root = None;
+        let mut terminal = pty_stream(&workspace_root);
+        let started = tokio::time::timeout(Duration::from_secs(5), terminal.next())
+            .await
+            .expect("PTY startup timed out")
+            .expect("PTY stream ended before startup");
+        let mut app = AppState::default();
+        app.sidebar_width = 184.0;
+        app.panel_height = 166.0;
+        let _ = update(
+            &mut app,
+            Message::WindowResized {
+                width: 1200.0,
+                height: 680.0,
+            },
+        );
+        let _ = update(&mut app, started);
+
+        let pty = app
+            .terminal_pty
+            .as_ref()
+            .expect("PTY is available")
+            .clone();
+        let initial_size = pty.lock().expect("lock PTY").get_size().expect("get PTY size");
+        assert_eq!(initial_size.rows, app.terminal_rows);
+        assert_eq!(initial_size.cols, app.terminal_cols);
+        assert_eq!(app.terminal_parser.screen().size(), (app.terminal_rows, app.terminal_cols));
+
+        let _ = update(&mut app, Message::PanelResizeStarted);
+        let _ = update(
+            &mut app,
+            Message::LayoutResizePointerMoved { x: 0.0, y: 200.0 },
+        );
+        let _ = update(
+            &mut app,
+            Message::LayoutResizePointerMoved { x: 0.0, y: -1000.0 },
+        );
+        let after_height_resize = pty.lock().expect("lock PTY").get_size().expect("get PTY size");
+        assert!(after_height_resize.rows > initial_size.rows);
+        assert_eq!(after_height_resize.rows, app.terminal_rows);
+        assert_eq!(app.terminal_parser.screen().size().0, app.terminal_rows);
+
+        let long_line = "0123456789".repeat(20);
+        let command = format!(
+            "while :; do printf 'WRAP-OUTPUT {long_line}\\n'; sleep 0.1; done\n"
+        );
+        app.terminal_writer
+            .as_ref()
+            .expect("PTY writer is available")
+            .lock()
+            .expect("lock PTY writer")
+            .write_all(command.as_bytes())
+            .expect("start wrapping command");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let Some(message) = terminal.next().await else {
+                    panic!("PTY output stream ended");
+                };
+                if let Message::TerminalBytes(bytes) = message {
+                    let _ = update(&mut app, Message::TerminalBytes(bytes));
+                    if app
+                        .terminal_parser
+                        .screen()
+                        .contents()
+                        .matches("WRAP-OUTPUT")
+                        .count()
+                        >= 2
+                    {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("wrapping command did not start");
+
+        let old_columns = app.terminal_cols;
+        let current_height = app.window_height;
+        let _ = update(
+            &mut app,
+            Message::WindowResized {
+                width: 900.0,
+                height: current_height,
+            },
+        );
+        let after_window_resize = pty.lock().expect("lock PTY").get_size().expect("get PTY size");
+        assert!(after_window_resize.cols < old_columns);
+        assert_eq!(after_window_resize.cols, app.terminal_cols);
+        assert_eq!(app.terminal_parser.screen().size().1, app.terminal_cols);
+        app.terminal_writer
+            .as_ref()
+            .expect("PTY writer is available")
+            .lock()
+            .expect("lock PTY writer")
+            .write_all(&[3])
+            .expect("interrupt wrapping command");
+
+        let _ = update(&mut app, Message::SidebarResizeStarted);
+        let _ = update(
+            &mut app,
+            Message::LayoutResizePointerMoved { x: 400.0, y: 0.0 },
+        );
+        let _ = update(
+            &mut app,
+            Message::LayoutResizePointerMoved { x: 600.0, y: 0.0 },
+        );
+        let after_width_resize = pty.lock().expect("lock PTY").get_size().expect("get PTY size");
+        assert!(after_width_resize.cols < after_height_resize.cols);
+        assert_eq!(after_width_resize.cols, app.terminal_cols);
+        assert_eq!(app.terminal_parser.screen().size().1, app.terminal_cols);
+
+        if let Some(writer) = &app.terminal_writer {
+            writer
+                .lock()
+                .expect("lock PTY writer")
+                .write_all(b"exit\n")
+                .expect("close shell");
+        }
     }
 }

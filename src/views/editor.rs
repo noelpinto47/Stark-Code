@@ -94,6 +94,21 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
                 .padding([44, 10])
         ]
         .into()
+    } else if app.show_new_file_menu {
+        stack![
+            base,
+            mouse_area(
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            )
+            .on_press(Message::ToggleNewFileMenu),
+            container(opaque(menu_bar::new_file_dropdown(app)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([44, 175])
+        ]
+        .into()
     } else {
         base.into()
     }
@@ -105,7 +120,13 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         .iter()
         .enumerate()
         .map(|(index, tab)| {
-            dynamic_tab(&tab.label, tab.dirty, index, index == app.active_tab_index)
+            dynamic_tab(
+                &tab.label,
+                app.packages.file_icon(&tab.label),
+                tab.dirty,
+                index,
+                index == app.active_tab_index,
+            )
         })
         .collect::<Vec<_>>();
 
@@ -154,29 +175,35 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
 
     let breadcrumbs = breadcrumbs(app);
     let editor_area: Element<'_, Message> = if app.open_tabs.is_empty() {
-        welcome_editor()
+        welcome_editor(app)
     } else {
-        text_editor(&app.editor)
-            .placeholder("Start typing...")
-            .on_action(Message::EditorEdit)
-            .font(iced::Font::with_name("Source Code Pro"))
-            .size(app.editor_font_size as f32)
-            .wrapping(if app.editor_word_wrap {
-                iced::widget::text::Wrapping::Word
-            } else {
-                iced::widget::text::Wrapping::None
-            })
+            row![
+                line_number_gutter(app),
+                text_editor(&app.editor)
+                    .placeholder("Start typing...")
+                    .on_action(Message::EditorEdit)
+                    .font(iced::Font::with_name("Source Code Pro"))
+                    .size(app.editor_font_size as f32)
+                    .line_height(1.3)
+                    .wrapping(if app.editor_word_wrap {
+                        iced::widget::text::Wrapping::Word
+                    } else {
+                        iced::widget::text::Wrapping::None
+                    })
+                    .height(Length::Fill)
+                    .highlight_with::<Highlighter>(
+                        app.highlight_settings.clone(),
+                        |highlight, _theme| highlight.to_format(),
+                    )
+                    .style(|_theme, _status| iced::widget::text_editor::Style {
+                        background: Background::Color(EDITOR_BG),
+                        border: Border::default(),
+                        placeholder: TEXT_MUTED,
+                        value: TEXT_PRIMARY,
+                        selection: theme::ACCENT,
+                    }),
+            ]
             .height(Length::Fill)
-            .highlight_with::<Highlighter>(app.highlight_settings.clone(), |highlight, _theme| {
-                highlight.to_format()
-            })
-            .style(|_theme, _status| iced::widget::text_editor::Style {
-                background: Background::Color(EDITOR_BG),
-                border: Border::default(),
-                placeholder: TEXT_MUTED,
-                value: TEXT_PRIMARY,
-                selection: theme::ACCENT,
-            })
             .into()
     };
 
@@ -212,6 +239,50 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
             shadow: Shadow::default(),
             snap: false,
         })
+}
+
+fn line_number_gutter(app: &AppState) -> Element<'_, Message> {
+    let font_size = app.editor_font_size as f32;
+    let line_height = font_size * 1.3;
+    let rows = line_number_labels(&app.editor)
+        .into_iter()
+        .map(|line| {
+            container(
+                text(line)
+                    .font(iced::Font::with_name("Source Code Pro"))
+                    .size(font_size)
+                    .color(TEXT_MUTED),
+            )
+            .width(Length::Fill)
+            .height(Length::Fixed(line_height))
+            .padding([0, 8])
+            .align_y(alignment::Vertical::Center)
+            .align_x(alignment::Horizontal::Right)
+            .into()
+        })
+        .collect::<Vec<Element<'_, Message>>>();
+
+    container(
+        scrollable(column(rows).spacing(0))
+            .direction(iced::widget::scrollable::Direction::Vertical(
+                iced::widget::scrollable::Scrollbar::hidden(),
+            ))
+            .height(Length::Fill),
+    )
+    .width(Length::Fixed(48.0))
+    .height(Length::Fill)
+    .padding([8, 0])
+    .style(|_theme| iced::widget::container::Style {
+        background: Some(Background::Color(EDITOR_BG)),
+        ..Default::default()
+    })
+    .into()
+}
+
+fn line_number_labels(content: &text_editor::Content) -> Vec<String> {
+    (1..=content.line_count())
+        .map(|line| line.to_string())
+        .collect()
 }
 
 fn breadcrumbs(app: &AppState) -> Element<'_, Message> {
@@ -253,7 +324,7 @@ fn breadcrumbs(app: &AppState) -> Element<'_, Message> {
         .unwrap_or("Welcome");
     let file_crumb = row![
         icons::icon(
-            icons::file_icon(filename),
+            app.packages.file_icon(filename),
             tab_icon_color(filename),
             14.0
         ),
@@ -279,23 +350,76 @@ fn breadcrumbs(app: &AppState) -> Element<'_, Message> {
     .into()
 }
 
-fn welcome_editor() -> Element<'static, Message> {
-    let actions = row![
-        welcome_action("New Java File", Message::NewJavaFile, true),
-        welcome_action("Open File", Message::OpenFileClicked, false),
-        welcome_action("Open Folder", Message::OpenFolderClicked, false),
-    ]
-    .spacing(10)
-    .align_y(alignment::Vertical::Center);
+#[cfg(test)]
+mod line_number_tests {
+    use super::line_number_labels;
+    use iced::widget::text_editor::{Action, Content, Edit};
 
+    #[test]
+    fn line_numbers_follow_inserted_and_removed_lines() {
+        let mut content = Content::with_text("first\nsecond");
+        assert_eq!(line_number_labels(&content), ["1", "2"]);
+
+        content.perform(Action::Edit(Edit::Enter));
+        assert_eq!(line_number_labels(&content), ["1", "2", "3"]);
+
+        content.perform(Action::Edit(Edit::Backspace));
+        assert_eq!(line_number_labels(&content), ["1", "2"]);
+    }
+}
+
+fn welcome_editor(app: &AppState) -> Element<'_, Message> {
+    let mut actions = row![];
+    let mut emphasized = true;
+    for entry in app.packages.enabled_entries() {
+        actions = actions.push(welcome_action(
+            format!("New {} File", entry.name),
+            Message::NewPackageFile(entry.package.id().to_string()),
+            emphasized,
+        ));
+        emphasized = false;
+    }
+    actions = actions
+        .push(welcome_action(
+            "Plain Text File",
+            Message::NewFile,
+            emphasized,
+        ))
+        .push(welcome_action(
+            "Open File",
+            Message::OpenFileClicked,
+            false,
+        ))
+        .push(welcome_action(
+            "Open Folder",
+            Message::OpenFolderClicked,
+            false,
+        ));
+
+    let mut quick_start_items = column![quick_start_item(
+        Icon::FolderOpen,
+        "Open a workspace".to_string(),
+        "Browse and edit project files".to_string(),
+        Message::OpenFolderClicked,
+    ),];
+    quick_start_items = quick_start_items.push(quick_start_item(
+        Icon::File,
+        "Create a plain text file".to_string(),
+        "Start with an empty file".to_string(),
+        Message::NewFile,
+    ));
+    for entry in app.packages.enabled_entries() {
+        quick_start_items = quick_start_items.push(quick_start_item(
+            entry.package.file_icon(),
+            format!("Create a {} file", entry.name),
+            entry.description.to_string(),
+            Message::NewPackageFile(entry.package.id().to_string()),
+        ));
+    }
     let quick_start = container(
         column![
-            text("Open a workspace").size(10).color(TEXT_MUTED),
-            quick_start_item(
-                Icon::FolderOpen,
-                "Open a workspace",
-                "Browse and edit project files"
-            ),
+            text("QUICK START").size(10).color(TEXT_MUTED),
+            quick_start_items.spacing(12),
         ]
         .spacing(14),
     )
@@ -322,7 +446,7 @@ fn welcome_editor() -> Element<'static, Message> {
                 ..Default::default()
             }),
         text("Welcome to Stark Code").size(24).color(TEXT_PRIMARY),
-        text("Write Java like you always do. Stark Code shows you how the logic connects.")
+        text("A focused workspace for writing and exploring code.")
             .size(13)
             .color(TEXT_MUTED),
         actions,
@@ -341,29 +465,46 @@ fn welcome_editor() -> Element<'static, Message> {
 
 fn quick_start_item<'a>(
     icon_name: Icon,
-    title: &'a str,
-    description: &'a str,
+    title: String,
+    description: String,
+    message: Message,
 ) -> Element<'a, Message> {
-    row![
-        icons::icon(icon_name, theme::ACCENT, 16.0),
-        column![
-            text(title).size(12).color(TEXT_PRIMARY),
-            text(description).size(11).color(TEXT_MUTED),
+    button(
+        row![
+            icons::icon(icon_name, theme::ACCENT, 16.0),
+            column![
+                text(title).size(12).color(TEXT_PRIMARY),
+                text(description).size(11).color(TEXT_MUTED),
+            ]
+            .spacing(4),
         ]
-        .spacing(4),
-    ]
-    .spacing(10)
-    .align_y(alignment::Vertical::Center)
+        .spacing(10)
+        .align_y(alignment::Vertical::Center),
+    )
+    .width(Length::Fill)
+    .on_press(message)
+    .padding([5, 6])
+    .style(|_theme, status| iced::widget::button::Style {
+        background: (status == button::Status::Hovered)
+            .then_some(Background::Color(Color::from_rgb8(48, 48, 52))),
+        text_color: TEXT_PRIMARY,
+        border: Border {
+            radius: 5.0.into(),
+            ..Border::default()
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    })
     .into()
 }
 
 fn welcome_action(
-    label: &'static str,
+    label: impl Into<String>,
     message: Message,
     emphasized: bool,
 ) -> iced::widget::Button<'static, Message> {
     button(
-        text(label)
+        text(label.into())
             .size(12)
             .color(if emphasized { theme::BG } else { TEXT_PRIMARY }),
     )
@@ -443,12 +584,13 @@ fn small_action(icon_name: Icon, message: Message) -> iced::widget::Button<'stat
 
 fn dynamic_tab<'a>(
     title: &'a str,
+    file_icon: Icon,
     dirty: bool,
     index: usize,
     active: bool,
 ) -> Element<'a, Message> {
     let mut tab_contents = row![
-        icons::icon(icons::file_icon(title), tab_icon_color(title), 14.0),
+        icons::icon(file_icon, tab_icon_color(title), 14.0),
         text(title)
             .size(12)
             .color(if active { TEXT_PRIMARY } else { TEXT_MUTED }),
@@ -524,7 +666,6 @@ fn tab_icon_color(title: &str) -> Color {
         .to_ascii_lowercase()
         .as_str()
     {
-        "java" => Color::from_rgb8(235, 153, 94),
         "rs" => Color::from_rgb8(218, 112, 78),
         "html" | "htm" => Color::from_rgb8(224, 105, 76),
         "css" => Color::from_rgb8(84, 150, 222),

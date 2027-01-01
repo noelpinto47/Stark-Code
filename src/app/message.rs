@@ -1,4 +1,5 @@
 use crate::app::state::{PanelTab, SettingsSection};
+use crate::packages::{CompilationOutput, Diagnostic};
 use crate::widgets::sidebar::SidebarMessage;
 use iced::widget::text_editor;
 use portable_pty::MasterPty;
@@ -20,8 +21,12 @@ pub enum Message {
     OpenPanel(PanelTab),
     ClosePanel,
     ToggleFileMenu,
+    ToggleNewFileMenu,
     NewFile,
-    NewJavaFile,
+    NewPackageFile(String),
+    TogglePackage(String),
+    SelectPackage(String),
+    OpenPackageSettings(String),
     OpenFileClicked,
     OpenFolderClicked,
     FolderOpened(Option<PathBuf>),
@@ -35,6 +40,12 @@ pub enum Message {
     Save,
     SaveAsClicked,
     SaveAsCompleted(Option<PathBuf>),
+    RunActiveJava,
+    SidebarResizeStarted,
+    PanelResizeStarted,
+    LayoutResizePointerMoved { x: f32, y: f32 },
+    LayoutResizeFinished,
+    WindowResized { width: f32, height: f32 },
     WindowDrag,
     #[cfg(not(target_os = "macos"))]
     WindowMinimize,
@@ -42,11 +53,21 @@ pub enum Message {
     WindowMaximize,
     #[cfg(not(target_os = "macos"))]
     WindowClose,
-    TerminalOutput(String),
+    TerminalBytes(Vec<u8>),
     ClearTerminal,
     TerminalInputChanged(String),
     TerminalInputSubmit,
     TerminalStarted(PtyHandle, WriterHandle),
+    RunCompilationCompleted(Result<RunCompilation, String>),
+    JavaProcessFinished(Result<Option<i32>, String>),
+}
+
+#[derive(Debug, Clone)]
+pub struct RunCompilation {
+    pub diagnostics: Vec<Diagnostic>,
+    pub output: Arc<CompilationOutput>,
+    pub java_executable: String,
+    pub main_class: String,
 }
 
 #[derive(Clone)]

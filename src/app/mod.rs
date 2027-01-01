@@ -1,4 +1,5 @@
 pub mod message;
+mod persistence;
 pub mod state;
 pub mod subscription;
 pub mod update;
@@ -28,7 +29,14 @@ pub fn run() -> iced::Result {
     iced::application(state::AppState::default, update::update, view::view)
         .title("Stark Code")
         .subscription(|state| {
-            subscription::terminal_subscription(state.workspace_root.clone())
+            let mut subscriptions = vec![
+                subscription::terminal_subscription(state.workspace_root.clone()),
+                subscription::window_resize_subscription(),
+            ];
+            if state.sidebar_resizing || state.panel_resizing {
+                subscriptions.push(subscription::sidebar_resize_subscription());
+            }
+            iced::Subscription::batch(subscriptions)
         })
         .window(window_settings)
         .font(include_bytes!("../../assets/fonts/SourceSans3-Regular.otf").as_slice())

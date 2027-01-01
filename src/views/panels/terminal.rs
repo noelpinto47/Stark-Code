@@ -87,7 +87,8 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
             ..Default::default()
         });
 
-    let output: iced::Element<'_, Message> = if app.terminal_output.is_empty() {
+    let terminal_contents = app.terminal_parser.screen().contents();
+    let output: iced::Element<'_, Message> = if terminal_contents.trim().is_empty() {
         container(text("Terminal session ready").size(12).color(TEXT_MUTED))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -95,9 +96,10 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
             .into()
     } else {
         scrollable(
-            text(&app.terminal_output)
+            text(terminal_contents)
                 .size(12)
                 .font(iced::Font::with_name("Source Code Pro"))
+                .wrapping(iced::widget::text::Wrapping::None)
                 .color(TEXT_COLOR),
         )
         .height(Length::Fill)

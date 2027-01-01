@@ -24,7 +24,6 @@ fn language_detection(path: &Path) -> Option<(&'static str, &'static str)> {
         Some("go") => Some(("go", "Go")),
         Some("kt") => Some(("kt", "Kotlin")),
         Some("swift") => Some(("swift", "Swift")),
-        Some("java") => Some(("java", "Java")),
         _ => None,
     }
 }
@@ -82,7 +81,6 @@ mod tests {
             ("go", "Go"),
             ("kt", "Kotlin"),
             ("swift", "Swift"),
-            ("java", "Java"),
         ];
 
         for (extension, expected) in extensions {
