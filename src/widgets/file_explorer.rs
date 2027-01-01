@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Element, Length, Shadow, alignment,
-    widget::{button, column, container, row, scrollable, text},
+    widget::{button, column, container, mouse_area, row, scrollable, text},
 };
 use std::path::Path;
 
@@ -80,18 +80,18 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
                 .spacing(6)
                 .align_y(alignment::Vertical::Center),
             )
-                .padding([7, 12])
-                .on_press(Message::OpenFolderClicked)
-                .style(|_theme, _status| iced::widget::button::Style {
-                    background: Some(Background::Color(theme::ACCENT)),
-                    text_color: theme::BG,
-                    border: Border {
-                        radius: 5.0.into(),
-                        ..Border::default()
-                    },
-                    shadow: Shadow::default(),
-                    snap: false,
-                }),
+            .padding([7, 12])
+            .on_press(Message::OpenFolderClicked)
+            .style(|_theme, _status| iced::widget::button::Style {
+                background: Some(Background::Color(theme::ACCENT)),
+                text_color: theme::BG,
+                border: Border {
+                    radius: 5.0.into(),
+                    ..Border::default()
+                },
+                shadow: Shadow::default(),
+                snap: false,
+            }),
         ]
         .spacing(12)
         .align_x(alignment::Horizontal::Center);
@@ -167,7 +167,12 @@ fn render_node<'a>(
     let left_pad = (depth as u16) * 12 + 6;
 
     match node {
-        FileNode::Folder { name, expanded, .. } => {
+        FileNode::Folder {
+            name,
+            path: folder_path,
+            expanded,
+            ..
+        } => {
             let folder_icon = if *expanded {
                 Icon::FolderOpen
             } else {
@@ -179,40 +184,46 @@ fn render_node<'a>(
                 Icon::ChevronRight
             };
 
-            container(
-                button(
-                    row![
-                        icons::icon(chevron, TEXT_MUTED, 13.0),
-                        icons::icon(folder_icon, Color::from_rgb8(214, 174, 85), 15.0),
-                        text(name).size(13).color(TEXT_PRIMARY),
-                    ]
-                    .spacing(7)
-                    .align_y(alignment::Vertical::Center),
+            mouse_area(
+                container(
+                    button(
+                        row![
+                            icons::icon(chevron, TEXT_MUTED, 13.0),
+                            icons::icon(folder_icon, Color::from_rgb8(214, 174, 85), 15.0),
+                            text(name).size(13).color(TEXT_PRIMARY),
+                        ]
+                        .spacing(7)
+                        .align_y(alignment::Vertical::Center),
+                    )
+                    .padding([3, 5])
+                    .width(Length::Fill)
+                    .on_press(Message::ToggleFolder(path))
+                    .style(|_theme, status| iced::widget::button::Style {
+                        background: match status {
+                            button::Status::Hovered => {
+                                Some(Background::Color(Color::from_rgb8(42, 42, 45)))
+                            }
+                            button::Status::Pressed => {
+                                Some(Background::Color(Color::from_rgb8(52, 52, 56)))
+                            }
+                            _ => None,
+                        },
+                        text_color: TEXT_PRIMARY,
+                        border: Border {
+                            radius: 4.0.into(),
+                            ..Border::default()
+                        },
+                        shadow: Shadow::default(),
+                        snap: false,
+                    }),
                 )
-                .padding([3, 5])
-                .width(Length::Fill)
-                .on_press(Message::ToggleFolder(path))
-                .style(|_theme, status| iced::widget::button::Style {
-                    background: match status {
-                        button::Status::Hovered => {
-                            Some(Background::Color(Color::from_rgb8(42, 42, 45)))
-                        }
-                        button::Status::Pressed => {
-                            Some(Background::Color(Color::from_rgb8(52, 52, 56)))
-                        }
-                        _ => None,
-                    },
-                    text_color: TEXT_PRIMARY,
-                    border: Border {
-                        radius: 4.0.into(),
-                        ..Border::default()
-                    },
-                    shadow: Shadow::default(),
-                    snap: false,
-                }),
+                .padding([0, left_pad])
+                .width(Length::Fill),
             )
-            .padding([0, left_pad])
-            .width(Length::Fill)
+            .on_right_press(Message::OpenExplorerContextMenu {
+                path: folder_path.clone(),
+                is_folder: true,
+            })
             .into()
         }
 
@@ -221,43 +232,49 @@ fn render_node<'a>(
             let (icon_color, label_color) = file_colors(name);
             let is_active = active_path == Some(path.as_path());
 
-            container(
-                button(
-                    row![
+            mouse_area(
+                container(
+                    button(
+                        row![
                             icons::icon(icon, icon_color, 15.0),
-                        text(name).size(13).color(if is_active {
-                            TEXT_PRIMARY
+                            text(name).size(13).color(if is_active {
+                                TEXT_PRIMARY
+                            } else {
+                                label_color
+                            }),
+                        ]
+                        .spacing(8)
+                        .align_y(alignment::Vertical::Center),
+                    )
+                    .padding([3, 5])
+                    .width(Length::Fill)
+                    .on_press(Message::OpenFile(path.clone()))
+                    .style(move |_theme, status| iced::widget::button::Style {
+                        background: if status == button::Status::Pressed {
+                            Some(Background::Color(Color::from_rgb8(58, 58, 62)))
+                        } else if is_active {
+                            Some(Background::Color(Color::from_rgb8(48, 48, 51)))
+                        } else if status == button::Status::Hovered {
+                            Some(Background::Color(Color::from_rgb8(42, 42, 45)))
                         } else {
-                            label_color
-                        }),
-                    ]
-                    .spacing(8)
-                    .align_y(alignment::Vertical::Center),
+                            None
+                        },
+                        text_color: TEXT_PRIMARY,
+                        border: Border {
+                            radius: 4.0.into(),
+                            ..Border::default()
+                        },
+                        shadow: Shadow::default(),
+                        snap: false,
+                    }),
                 )
-                .padding([3, 5])
-                .width(Length::Fill)
-                .on_press(Message::OpenFile(path.clone()))
-                .style(move |_theme, status| iced::widget::button::Style {
-                    background: if status == button::Status::Pressed {
-                        Some(Background::Color(Color::from_rgb8(58, 58, 62)))
-                    } else if is_active {
-                        Some(Background::Color(Color::from_rgb8(48, 48, 51)))
-                    } else if status == button::Status::Hovered {
-                        Some(Background::Color(Color::from_rgb8(42, 42, 45)))
-                    } else {
-                        None
-                    },
-                    text_color: TEXT_PRIMARY,
-                    border: Border {
-                        radius: 4.0.into(),
-                        ..Border::default()
-                    },
-                    shadow: Shadow::default(),
-                    snap: false,
-                }),
+                .padding([0, left_pad + 18])
+                .width(Length::Fill),
             )
-            .padding([0, left_pad + 18])
-            .width(Length::Fill)
+            .on_right_press(Message::OpenExplorerContextMenu {
+                path: path.clone(),
+                is_folder: false,
+            })
             .into()
         }
     }

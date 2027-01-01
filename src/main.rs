@@ -1,8 +1,8 @@
 mod app;
+mod extensions;
 mod highlight;
 mod models;
 mod packages;
-mod extensions;
 mod theme;
 mod views;
 mod widgets;

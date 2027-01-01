@@ -16,6 +16,7 @@ pub enum SidebarItem {
     Debugger,
     Packages,
     Extensions,
+    Resources,
     Settings,
 }
 
@@ -32,6 +33,7 @@ pub fn view(selected: SidebarItem) -> Element<'static, SidebarMessage> {
         icon_button(Icon::Bug, SidebarItem::Debugger, selected),
         icon_button(Icon::Package, SidebarItem::Packages, selected),
         icon_button(Icon::CodeXml, SidebarItem::Extensions, selected),
+        icon_button(Icon::FileTerminal, SidebarItem::Resources, selected),
     ]
     .spacing(4.0)
     .align_x(alignment::Horizontal::Center);

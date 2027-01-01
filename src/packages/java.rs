@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io;
@@ -6,13 +7,115 @@ use std::process::{Command, ExitStatus};
 
 use serde::Deserialize;
 
-use crate::packages::{Package, PackageContext, PackageFile, PackageSetting};
+use crate::packages::{
+    CompletionKind, CompletionSuggestion, Package, PackageContext, PackageFile, PackageSetting,
+};
 use crate::widgets::icons::Icon;
 
 const FILE_EXTENSIONS: &[&str] = &["java"];
 const COMPILER_HELPER: &str = include_str!("Helper.java");
 const JAVA_CLASS: &str =
     "public class Main {\n\n    public static void main(String[] args) {\n\n    }\n}\n";
+const JAVA_KEYWORDS: &[&str] = &[
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "if",
+    "goto",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "try",
+    "void",
+    "volatile",
+    "while",
+    "var",
+    "record",
+    "sealed",
+    "permits",
+    "yield",
+    "true",
+    "false",
+    "null",
+];
+const JAVA_LANG_TYPES: &[&str] = &[
+    "AutoCloseable",
+    "Boolean",
+    "Byte",
+    "Character",
+    "Class",
+    "Comparable",
+    "Double",
+    "Enum",
+    "Exception",
+    "Float",
+    "Integer",
+    "Long",
+    "Math",
+    "Number",
+    "Object",
+    "Process",
+    "ProcessBuilder",
+    "Record",
+    "Runtime",
+    "RuntimeException",
+    "Short",
+    "String",
+    "StringBuffer",
+    "StringBuilder",
+    "System",
+    "Thread",
+    "Throwable",
+];
+const JAVA_OBJECT_METHODS: &[&str] = &[
+    "clone",
+    "equals",
+    "finalize",
+    "getClass",
+    "hashCode",
+    "notify",
+    "notifyAll",
+    "toString",
+    "wait",
+];
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Diagnostic {
@@ -108,7 +211,9 @@ impl Default for JavaPackage {
         Self {
             grammar: tree_sitter_java::LANGUAGE.into(),
             detected_toolchains,
-            active_pin: active_toolchain.as_ref().map(|toolchain| toolchain.path.clone()),
+            active_pin: active_toolchain
+                .as_ref()
+                .map(|toolchain| toolchain.path.clone()),
             active_jdk_version: active_toolchain.map(|toolchain| toolchain.version),
             language_level: "Automatic".to_string(),
         }
@@ -175,6 +280,415 @@ impl Package for JavaPackage {
             contents: JAVA_CLASS.to_string(),
         })
     }
+
+    fn completions(
+        &self,
+        source: &str,
+        prefix: &str,
+        cursor_offset: usize,
+    ) -> Vec<CompletionSuggestion> {
+        java_completions(&self.grammar, source, prefix, cursor_offset)
+    }
+
+    fn diagnostics(&self, source: &str, file: &str) -> Vec<Diagnostic> {
+        java_diagnostics(&self.grammar, source, file)
+    }
+}
+
+fn java_diagnostics(grammar: &tree_sitter::Language, source: &str, file: &str) -> Vec<Diagnostic> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(grammar)
+        .expect("the bundled Java grammar must load");
+    let Some(tree) = parser.parse(source, None) else {
+        return Vec::new();
+    };
+    let root = tree.root_node();
+    if root.has_error() {
+        return first_syntax_error(root).map_or_else(Vec::new, |node| {
+            vec![diagnostic_at(
+                file,
+                node,
+                "ERROR",
+                "Incomplete or invalid Java syntax".to_string(),
+            )]
+        });
+    }
+
+    let mut type_names = JAVA_LANG_TYPES
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect::<BTreeSet<_>>();
+    let mut method_names = BTreeSet::new();
+    collect_symbols(root, source.as_bytes(), &mut type_names, &mut method_names);
+
+    let mut declared_names = type_names;
+    declared_names.extend(method_names.iter().cloned());
+    let mut local_variables = Vec::new();
+    collect_declared_variables(
+        root,
+        source.as_bytes(),
+        &mut declared_names,
+        &mut local_variables,
+    );
+
+    let mut references = Vec::new();
+    collect_variable_references(root, source.as_bytes(), &mut references);
+    let mut diagnostics = references
+        .iter()
+        .filter(|(name, _)| !declared_names.contains(name))
+        .map(|(name, node)| {
+            diagnostic_at(
+                file,
+                *node,
+                "ERROR",
+                format!("Variable '{name}' is not declared"),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut known_methods = method_names;
+    known_methods.extend(JAVA_OBJECT_METHODS.iter().map(|name| (*name).to_string()));
+    let static_import_wildcard =
+        collect_static_import_methods(root, source.as_bytes(), &mut known_methods);
+    if !static_import_wildcard {
+        collect_undeclared_methods(
+            root,
+            source.as_bytes(),
+            file,
+            &known_methods,
+            &mut diagnostics,
+        );
+    }
+    diagnostics.extend(local_variables.into_iter().filter_map(|(name, node)| {
+        (!references.iter().any(|(reference, _)| reference == &name)).then(|| {
+            diagnostic_at(
+                file,
+                node,
+                "WARNING",
+                format!("Variable '{name}' is never used"),
+            )
+        })
+    }));
+    diagnostics.sort_by_key(|diagnostic| (diagnostic.line, diagnostic.column));
+    diagnostics
+}
+
+fn collect_static_import_methods(
+    node: tree_sitter::Node<'_>,
+    source: &[u8],
+    known_methods: &mut BTreeSet<String>,
+) -> bool {
+    let mut wildcard_import = false;
+    if node.kind() == "import_declaration"
+        && let Ok(declaration) = node.utf8_text(source)
+        && let Some(imported) = declaration
+            .trim()
+            .strip_prefix("import static ")
+            .map(|imported| imported.trim_end_matches(';').trim())
+    {
+        if imported.ends_with(".*") {
+            wildcard_import = true;
+        } else if let Some(name) = imported.split('.').next_back() {
+            known_methods.insert(name.to_string());
+        }
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        wildcard_import |= collect_static_import_methods(child, source, known_methods);
+    }
+    wildcard_import
+}
+
+fn collect_undeclared_methods(
+    node: tree_sitter::Node<'_>,
+    source: &[u8],
+    file: &str,
+    known_methods: &BTreeSet<String>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if node.kind() == "method_invocation"
+        && node.child_by_field_name("object").is_none()
+        && let Some(name) = node.child_by_field_name("name")
+        && let Ok(name_text) = name.utf8_text(source)
+        && !known_methods.contains(name_text)
+    {
+        diagnostics.push(diagnostic_at(
+            file,
+            name,
+            "ERROR",
+            format!("Method '{name_text}' is not declared"),
+        ));
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_undeclared_methods(child, source, file, known_methods, diagnostics);
+    }
+}
+
+fn first_syntax_error(node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    if node.is_error() || node.is_missing() {
+        return Some(node);
+    }
+
+    let mut cursor = node.walk();
+    node.children(&mut cursor).find_map(first_syntax_error)
+}
+
+fn collect_declared_variables<'tree>(
+    node: tree_sitter::Node<'tree>,
+    source: &[u8],
+    declared_names: &mut BTreeSet<String>,
+    local_variables: &mut Vec<(String, tree_sitter::Node<'tree>)>,
+) {
+    if matches!(
+        node.kind(),
+        "local_variable_declaration" | "field_declaration"
+    ) {
+        let is_local = node.kind() == "local_variable_declaration";
+        let mut cursor = node.walk();
+        for declarator in node
+            .children(&mut cursor)
+            .filter(|child| child.kind() == "variable_declarator")
+        {
+            if let Some(name) = declarator.child_by_field_name("name")
+                && let Ok(text) = name.utf8_text(source)
+            {
+                declared_names.insert(text.to_string());
+                if is_local {
+                    local_variables.push((text.to_string(), name));
+                }
+            }
+        }
+    }
+
+    if matches!(
+        node.kind(),
+        "formal_parameter"
+            | "catch_formal_parameter"
+            | "enhanced_for_statement"
+            | "resource"
+            | "receiver_parameter"
+            | "enum_constant"
+    ) && let Some(name) = node.child_by_field_name("name")
+        && let Ok(text) = name.utf8_text(source)
+    {
+        declared_names.insert(text.to_string());
+    }
+    if node.kind() == "lambda_expression"
+        && let Some(parameters) = node.child_by_field_name("parameters")
+    {
+        if parameters.kind() == "identifier"
+            && let Ok(name) = parameters.utf8_text(source)
+        {
+            declared_names.insert(name.to_string());
+        }
+        let mut cursor = parameters.walk();
+        for parameter in parameters
+            .children(&mut cursor)
+            .filter(|child| child.kind() == "identifier")
+        {
+            if let Ok(name) = parameter.utf8_text(source) {
+                declared_names.insert(name.to_string());
+            }
+        }
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_declared_variables(child, source, declared_names, local_variables);
+    }
+}
+
+fn collect_variable_references<'tree>(
+    node: tree_sitter::Node<'tree>,
+    source: &[u8],
+    references: &mut Vec<(String, tree_sitter::Node<'tree>)>,
+) {
+    if node.kind() == "identifier"
+        && is_variable_reference(node)
+        && let Ok(name) = node.utf8_text(source)
+    {
+        references.push((name.to_string(), node));
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_variable_references(child, source, references);
+    }
+}
+
+fn is_variable_reference(node: tree_sitter::Node<'_>) -> bool {
+    let mut current = node;
+    loop {
+        if matches!(
+            current.kind(),
+            "import_declaration" | "package_declaration" | "module_declaration"
+        ) {
+            return false;
+        }
+        let Some(parent) = current.parent() else {
+            return true;
+        };
+        if ["name", "field", "label", "package"]
+            .iter()
+            .filter_map(|field| parent.child_by_field_name(field))
+            .any(|field| field.start_byte() == current.start_byte())
+        {
+            return false;
+        }
+        current = parent;
+    }
+}
+
+fn diagnostic_at(
+    file: &str,
+    node: tree_sitter::Node<'_>,
+    severity: &str,
+    message: String,
+) -> Diagnostic {
+    let position = node.start_position();
+    Diagnostic {
+        file: file.to_string(),
+        line: position.row as i64 + 1,
+        column: position.column as i64 + 1,
+        severity: severity.to_string(),
+        message,
+    }
+}
+
+fn java_completions(
+    grammar: &tree_sitter::Language,
+    source: &str,
+    prefix: &str,
+    cursor_offset: usize,
+) -> Vec<CompletionSuggestion> {
+    if prefix.is_empty() || cursor_offset > source.len() {
+        return Vec::new();
+    }
+
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(grammar)
+        .expect("the bundled Java grammar must load");
+    let Some(tree) = parser.parse(source, None) else {
+        return Vec::new();
+    };
+    if inside_non_code(&tree, cursor_offset) {
+        return Vec::new();
+    }
+
+    let mut type_names = JAVA_LANG_TYPES
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect::<BTreeSet<_>>();
+    let mut methods = BTreeSet::new();
+    collect_symbols(
+        tree.root_node(),
+        source.as_bytes(),
+        &mut type_names,
+        &mut methods,
+    );
+    let mut suggestions = type_names
+        .into_iter()
+        .filter(|name| name.starts_with(prefix) && name != prefix)
+        .map(|name| CompletionSuggestion {
+            label: name.clone(),
+            insert_text: name,
+            kind: CompletionKind::Type,
+        })
+        .collect::<Vec<_>>();
+    suggestions.extend(
+        methods
+            .into_iter()
+            .filter(|name| name.starts_with(prefix) && name != prefix)
+            .map(|name| CompletionSuggestion {
+                label: format!("{name}()"),
+                insert_text: format!("{name}()"),
+                kind: CompletionKind::Method,
+            }),
+    );
+    suggestions.extend(
+        JAVA_KEYWORDS
+            .iter()
+            .filter(|keyword| keyword.starts_with(prefix) && **keyword != prefix)
+            .map(|keyword| CompletionSuggestion {
+                label: (*keyword).to_string(),
+                insert_text: (*keyword).to_string(),
+                kind: CompletionKind::Keyword,
+            }),
+    );
+    suggestions
+}
+
+fn inside_non_code(tree: &tree_sitter::Tree, cursor_offset: usize) -> bool {
+    let offset = cursor_offset.min(tree.root_node().end_byte());
+    let start = offset.saturating_sub(1);
+    let Some(mut node) = tree.root_node().descendant_for_byte_range(start, offset) else {
+        return false;
+    };
+    loop {
+        if matches!(
+            node.kind(),
+            "line_comment" | "block_comment" | "string_literal" | "character_literal"
+        ) {
+            return true;
+        }
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        node = parent;
+    }
+}
+
+fn collect_symbols(
+    node: tree_sitter::Node<'_>,
+    source: &[u8],
+    type_names: &mut BTreeSet<String>,
+    method_names: &mut BTreeSet<String>,
+) {
+    if node.kind() == "method_declaration"
+        && let Some(name) = node.child_by_field_name("name")
+        && let Ok(name) = name.utf8_text(source)
+    {
+        method_names.insert(name.to_string());
+    }
+    if node.kind() == "type_identifier"
+        && let Ok(name) = node.utf8_text(source)
+    {
+        type_names.insert(name.to_string());
+    }
+    if node.kind() == "import_declaration"
+        && let Ok(declaration) = node.utf8_text(source)
+        && !declaration.trim_start().starts_with("import static ")
+        && let Some(name) = declaration
+            .trim()
+            .trim_start_matches("import ")
+            .trim_end_matches(';')
+            .split('.')
+            .next_back()
+        && name != "*"
+    {
+        type_names.insert(name.to_string());
+    }
+    if matches!(
+        node.kind(),
+        "class_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "record_declaration"
+            | "annotation_type_declaration"
+    ) && let Some(name) = node.child_by_field_name("name")
+        && let Ok(name) = name.utf8_text(source)
+    {
+        type_names.insert(name.to_string());
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_symbols(child, source, type_names, method_names);
+    }
 }
 
 fn detect_toolchains() -> Vec<String> {
@@ -233,9 +747,9 @@ fn resolve_active_toolchain(
         }
     }
 
-    resolved.into_iter().max_by(|left, right| {
-        left.version_order.cmp(&right.version_order)
-    })
+    resolved
+        .into_iter()
+        .max_by(|left, right| left.version_order.cmp(&right.version_order))
 }
 
 fn resolve_toolchain(path: &str) -> Option<ResolvedToolchain> {
@@ -279,7 +793,7 @@ fn parse_javac_version(stdout: &str) -> Option<(String, Vec<u64>)> {
 #[cfg(test)]
 mod tests {
     use super::{JavaPackage, parse_javac_version};
-    use crate::packages::Package;
+    use crate::packages::{CompletionKind, Package};
     use std::fs;
 
     #[test]
@@ -296,9 +810,97 @@ mod tests {
         if package.detected_toolchains.is_empty() {
             return;
         }
-        let active_pin = package.active_pin.as_ref().expect("a discovered JDK is active");
+        let active_pin = package
+            .active_pin
+            .as_ref()
+            .expect("a discovered JDK is active");
         assert!(package.detected_toolchains.contains(active_pin));
         assert!(package.active_jdk_version().is_some());
+    }
+
+    #[test]
+    fn completions_include_matching_keywords_and_methods_from_the_file() {
+        let package = JavaPackage::default();
+        let source = "class Main { void calculateValue() {} void test() { cal } }";
+        let offset = source.find("cal }").expect("find incomplete call") + 3;
+        let suggestions = package.completions(source, "cal", offset);
+
+        assert!(suggestions.iter().any(|suggestion| {
+            suggestion.kind == CompletionKind::Method
+                && suggestion.label == "calculateValue()"
+                && suggestion.insert_text == "calculateValue()"
+        }));
+
+        let keyword_source = "class Main { void test() { pu } }";
+        let keyword_offset = keyword_source.find("pu }").expect("find partial keyword") + 2;
+        let suggestions = package.completions(keyword_source, "pu", keyword_offset);
+        assert!(suggestions.iter().any(|suggestion| {
+            suggestion.kind == CompletionKind::Keyword && suggestion.label == "public"
+        }));
+    }
+
+    #[test]
+    fn completions_include_standard_and_imported_java_types() {
+        let package = JavaPackage::default();
+        let source = "import java.util.HashSet; class Main { String value; void test() { Strin } }";
+        let offset = source.find("Strin }").expect("find partial String") + 5;
+        let suggestions = package.completions(source, "Strin", offset);
+        assert!(suggestions.iter().any(|suggestion| {
+            suggestion.kind == CompletionKind::Type && suggestion.label == "String"
+        }));
+
+        let import_offset = source.find("HashSet").expect("find imported type") + 4;
+        let suggestions = package.completions(source, "Hash", import_offset);
+        assert!(suggestions.iter().any(|suggestion| {
+            suggestion.kind == CompletionKind::Type && suggestion.label == "HashSet"
+        }));
+    }
+
+    #[test]
+    fn live_diagnostics_report_unused_and_undeclared_variables() {
+        let package = JavaPackage::default();
+        let source = "class Main {\n    void run() {\n        int unused = 1;\n        int used = 2;\n        System.out.println(used);\n        System.out.println(missing);\n    }\n}\n";
+        let diagnostics = package.diagnostics(source, "Main.java");
+
+        assert_eq!(diagnostics.len(), 2);
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.severity == "WARNING"
+                && diagnostic.message == "Variable 'unused' is never used"
+                && diagnostic.line == 3
+        }));
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == "ERROR"
+                    && diagnostic.message == "Variable 'missing' is not declared"
+                    && diagnostic.line == 6
+            }),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn live_diagnostics_report_incomplete_java_syntax() {
+        let package = JavaPackage::default();
+        let diagnostics = package.diagnostics("class Main {", "Main.java");
+
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].severity, "ERROR");
+        assert_eq!(diagnostics[0].message, "Incomplete or invalid Java syntax");
+    }
+
+    #[test]
+    fn completions_are_suppressed_inside_comments_and_strings() {
+        let package = JavaPackage::default();
+        let source = "class Main { void test() { // pub\n String value = \"pu\"; } }";
+        let comment_offset = source.find("pub").expect("find comment token") + 3;
+        let string_offset = source.find("\"pu\"").expect("find string") + 3;
+
+        assert!(
+            package
+                .completions(source, "pub", comment_offset)
+                .is_empty()
+        );
+        assert!(package.completions(source, "pu", string_offset).is_empty());
     }
 
     #[test]

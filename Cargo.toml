@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 iced = { version = "0.14.0", features = ["svg", "image", "tokio"] }
 iced_highlighter = "0.14.0"
-directories = "6"
 rfd = "0.15"
 portable-pty = "0.8"
 serde = { version = "1", features = ["derive"] }
@@ -17,6 +16,7 @@ tree-sitter-java = "0.23.5"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util"] }
 vt100 = "0.15"
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 
 [package.metadata.bundle]
 name = "Stark Code"

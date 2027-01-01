@@ -5,9 +5,9 @@ use std::path::Path;
 use crate::highlight::{self, Settings, Theme};
 use crate::widgets::icons::Icon;
 
-pub use java::{CompilationOutput, Diagnostic, compile_sources_with_java, parse_diagnostics};
 #[cfg(test)]
 pub use java::JavaPackage;
+pub use java::{CompilationOutput, Diagnostic, compile_sources_with_java, parse_diagnostics};
 
 pub struct PackageContext;
 
@@ -19,6 +19,20 @@ pub struct PackageFile {
 pub struct PackageSetting {
     pub label: &'static str,
     pub value: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionKind {
+    Keyword,
+    Method,
+    Type,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionSuggestion {
+    pub label: String,
+    pub insert_text: String,
+    pub kind: CompletionKind,
 }
 
 pub trait Package {
@@ -50,6 +64,19 @@ pub trait Package {
 
     fn new_file(&self, _index: usize) -> Option<PackageFile> {
         None
+    }
+
+    fn completions(
+        &self,
+        _source: &str,
+        _prefix: &str,
+        _cursor_offset: usize,
+    ) -> Vec<CompletionSuggestion> {
+        Vec::new()
+    }
+
+    fn diagnostics(&self, _source: &str, _file: &str) -> Vec<Diagnostic> {
+        Vec::new()
     }
 }
 
@@ -195,6 +222,48 @@ impl PackageRegistry {
             .iter()
             .find(|entry| entry.enabled && entry.package.id() == id)
             .and_then(|entry| entry.package.new_file(index))
+    }
+
+    pub fn completions(
+        &self,
+        path: &Path,
+        source: &str,
+        prefix: &str,
+        cursor_offset: usize,
+    ) -> Vec<CompletionSuggestion> {
+        let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+            return Vec::new();
+        };
+        self.enabled_entries()
+            .find(|entry| {
+                entry
+                    .package
+                    .file_extensions()
+                    .iter()
+                    .any(|supported| supported.eq_ignore_ascii_case(extension))
+            })
+            .map(|entry| entry.package.completions(source, prefix, cursor_offset))
+            .unwrap_or_default()
+    }
+
+    pub fn diagnostics_for_path(&self, path: &Path, source: &str) -> Vec<Diagnostic> {
+        let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+            return Vec::new();
+        };
+        self.enabled_entries()
+            .find(|entry| {
+                entry
+                    .package
+                    .file_extensions()
+                    .iter()
+                    .any(|supported| supported.eq_ignore_ascii_case(extension))
+            })
+            .map(|entry| {
+                entry
+                    .package
+                    .diagnostics(source, &path.display().to_string())
+            })
+            .unwrap_or_default()
     }
 }
 

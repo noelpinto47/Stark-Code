@@ -67,9 +67,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
     let folder_button = button(
         row![
             icons::icon(Icon::FolderOpen, MENU_TEXT, 14.0),
-            text(workspace_label.to_owned())
-                .size(12)
-                .color(MENU_TEXT),
+            text(workspace_label.to_owned()).size(12).color(MENU_TEXT),
             icons::icon(Icon::ChevronDown, MENU_TEXT, 12.0),
         ]
         .spacing(6)
@@ -103,26 +101,14 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
     ]
     .spacing(7)
     .align_y(alignment::Vertical::Center);
-    if let Some(label) = active_jdk_label(app) {
-        left = left.push(
-            button(text(label).size(11).color(MENU_TEXT))
-                .padding([5, 9])
-                .on_press(Message::OpenPackageSettings("java".to_string()))
-                .style(toolbar_button_style(false)),
-        );
-    }
     left = left.push(new_file_button);
 
     let drag_region = mouse_area(
-        container(
-            text(breadcrumb)
-                .size(12)
-                .color(theme::TEXT_MUTED),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill),
+        container(text(breadcrumb).size(12).color(theme::TEXT_MUTED))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
     )
     .on_press(Message::WindowDrag);
 
@@ -159,12 +145,6 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             snap: false,
         })
         .into()
-}
-
-fn active_jdk_label(app: &AppState) -> Option<String> {
-    app.packages
-        .active_jdk_version("java")
-        .map(|version| format!("JDK {version}"))
 }
 
 fn java_run_available(app: &AppState) -> bool {
@@ -220,13 +200,11 @@ pub fn new_file_dropdown(app: &AppState) -> Element<'_, Message> {
             Message::NewPackageFile(entry.package.id().to_string()),
         ));
     }
-    items = items
-        .push(separator())
-        .push(dropdown_button(
-            Icon::FileText,
-            "Plain Text File",
-            Message::NewFile,
-        ));
+    items = items.push(separator()).push(dropdown_button(
+        Icon::FileText,
+        "Plain Text File",
+        Message::NewFile,
+    ));
 
     container(items.spacing(2).padding(4))
         .width(Length::Fixed(200.0))
@@ -246,7 +224,7 @@ pub fn new_file_dropdown(app: &AppState) -> Element<'_, Message> {
 
 #[cfg(test)]
 mod tests {
-    use super::{active_jdk_label, breadcrumb_text, java_run_available};
+    use super::{breadcrumb_text, java_run_available};
     use crate::app::state::AppState;
     use std::path::PathBuf;
 
@@ -268,22 +246,6 @@ mod tests {
             breadcrumb_text(Some("Lab1"), "Main.java"),
             "Lab1 / Main.java"
         );
-    }
-
-    #[test]
-    fn active_jdk_toolbar_label_tracks_java_package_availability() {
-        let mut app = AppState::default();
-        let label = active_jdk_label(&app);
-        assert_eq!(
-            label.as_deref().is_some_and(|label| label.starts_with("JDK ")),
-            app.packages.active_jdk_version("java").is_some()
-        );
-
-        app.packages.set_enabled("java", false);
-        assert_eq!(active_jdk_label(&app), None);
-
-        app.packages.set_enabled("java", true);
-        assert_eq!(active_jdk_label(&app), label);
     }
 
     #[test]
@@ -454,21 +416,21 @@ fn dropdown_button(
         .spacing(8)
         .align_y(alignment::Vertical::Center),
     )
-        .width(Length::Fill)
-        .on_press(msg)
-        .padding([6u16, 12])
-        .style(|_theme, status| iced::widget::button::Style {
-            background: (status == button::Status::Hovered)
-                .then_some(Background::Color(Color::from_rgb8(48, 48, 52))),
-            text_color: DROPDOWN_TEXT,
-            border: Border {
-                width: 0.0,
-                radius: 4.0.into(),
-                color: Color::TRANSPARENT,
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        })
+    .width(Length::Fill)
+    .on_press(msg)
+    .padding([6u16, 12])
+    .style(|_theme, status| iced::widget::button::Style {
+        background: (status == button::Status::Hovered)
+            .then_some(Background::Color(Color::from_rgb8(48, 48, 52))),
+        text_color: DROPDOWN_TEXT,
+        border: Border {
+            width: 0.0,
+            radius: 4.0.into(),
+            color: Color::TRANSPARENT,
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    })
 }
 
 fn separator() -> iced::widget::Container<'static, Message> {

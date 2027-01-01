@@ -1,4 +1,4 @@
-use crate::app::state::PanelTab;
+use crate::app::state::{ExplorerDialog, ExplorerDialogKind, PanelTab};
 use crate::app::subscription::java_process_stream;
 use crate::models::file_tree::FileNode;
 use crate::models::open_tab::OpenTab;
@@ -17,19 +17,96 @@ const TERMINAL_CELL_WIDTH: f32 = 7.2;
 const TERMINAL_CELL_HEIGHT: f32 = 14.4;
 const TERMINAL_CHROME_WIDTH: f32 = 30.0;
 const TERMINAL_CHROME_HEIGHT: f32 = 120.0;
+const EDITOR_HISTORY_LIMIT: usize = 100;
+const EDITOR_INDENT_WIDTH: usize = 4;
 
 pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
     match message {
         Message::EditorEdit(action) => {
-            app.editor.perform(action);
-            if let Some(tab) = app.open_tabs.get_mut(app.active_tab_index) {
-                tab.set_draft(app.editor.text());
+            if action.is_edit() {
+                push_editor_undo(app);
             }
+            match action {
+                iced::widget::text_editor::Action::Edit(
+                    iced::widget::text_editor::Edit::Backspace,
+                ) => smart_backspace(app),
+                iced::widget::text_editor::Action::Edit(
+                    iced::widget::text_editor::Edit::Insert('}'),
+                ) => insert_closing_brace(app),
+                action => app.editor.perform(action),
+            }
+            sync_active_editor_draft(app);
+            refresh_completions(app);
+            Task::none()
+        }
+
+        Message::EditorIndent => {
+            push_editor_undo(app);
+            app.editor.perform(iced::widget::text_editor::Action::Edit(
+                iced::widget::text_editor::Edit::Paste(Arc::new(" ".repeat(EDITOR_INDENT_WIDTH))),
+            ));
+            sync_active_editor_draft(app);
+            refresh_completions(app);
+            Task::none()
+        }
+
+        Message::EditorNewline => {
+            push_editor_undo(app);
+            let cursor = app.editor.cursor();
+            let indentation = app
+                .editor
+                .line(cursor.position.line)
+                .map(|line| {
+                    let characters = line.text.chars().collect::<Vec<_>>();
+                    let leading_whitespace = characters
+                        .iter()
+                        .take_while(|character| matches!(character, ' ' | '\t'))
+                        .collect::<String>();
+                    let cursor_column = cursor.position.column.min(characters.len());
+                    let before_cursor = characters[..cursor_column].iter().collect::<String>();
+                    if before_cursor.trim_end().ends_with('{') {
+                        format!("{leading_whitespace}{}", " ".repeat(EDITOR_INDENT_WIDTH))
+                    } else {
+                        leading_whitespace
+                    }
+                })
+                .unwrap_or_default();
+            app.editor.perform(iced::widget::text_editor::Action::Edit(
+                iced::widget::text_editor::Edit::Paste(Arc::new(format!("\n{indentation}"))),
+            ));
+            sync_active_editor_draft(app);
+            refresh_completions(app);
+            Task::none()
+        }
+
+        Message::EditorUndo => {
+            if let Some(previous) = app.editor_undo.pop() {
+                push_editor_history(&mut app.editor_redo, app.editor.clone());
+                app.editor = previous;
+                sync_active_editor_draft(app);
+                refresh_completions(app);
+            }
+            Task::none()
+        }
+
+        Message::EditorRedo => {
+            if let Some(next) = app.editor_redo.pop() {
+                push_editor_history(&mut app.editor_undo, app.editor.clone());
+                app.editor = next;
+                sync_active_editor_draft(app);
+                refresh_completions(app);
+            }
+            Task::none()
+        }
+
+        Message::AcceptCompletion(index) => {
+            accept_completion(app, index);
             Task::none()
         }
 
         Message::Sidebar(sidebar_message) => match sidebar_message {
             SidebarMessage::Pressed(item) => {
+                app.explorer_context_menu = None;
                 if app.selected_sidebar == item {
                     app.sidebar_open = !app.sidebar_open;
                 } else {
@@ -131,16 +208,10 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             if app.sidebar_resizing {
                 app.sidebar_resizing = false;
                 app.sidebar_resize_origin_x = None;
-                if let Err(error) = crate::app::persistence::save_sidebar_width(app.sidebar_width) {
-                    app.status_message = Some(format!("Could not save sidebar width: {error}"));
-                }
             }
             if app.panel_resizing {
                 app.panel_resizing = false;
                 app.panel_resize_origin_y = None;
-                if let Err(error) = crate::app::persistence::save_panel_height(app.panel_height) {
-                    app.status_message = Some(format!("Could not save panel height: {error}"));
-                }
             }
             Task::none()
         }
@@ -187,6 +258,8 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
 
         Message::FolderOpened(path) => {
             if let Some(path) = path {
+                app.explorer_context_menu = None;
+                app.explorer_dialog = None;
                 app.file_tree = build_file_nodes(&path);
                 app.workspace_root = Some(path);
                 app.status_message = Some("Workspace opened".to_string());
@@ -207,6 +280,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                             if let Some(tab) = app.open_tabs.get(idx).cloned() {
                                 app.editor =
                                     iced::widget::text_editor::Content::with_text(&tab.draft);
+                                clear_editor_history(app);
                             }
                         } else {
                             let mut tab = OpenTab::new(path.clone());
@@ -214,9 +288,11 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                             app.open_tabs.push(tab);
                             app.active_tab_index = app.open_tabs.len() - 1;
                             app.editor = iced::widget::text_editor::Content::with_text(&contents);
+                            clear_editor_history(app);
                         }
                         app.highlight_settings = app.packages.settings_for_path(&path);
                         app.active_file_path = Some(path);
+                        refresh_completions(app);
                         app.status_message = None;
                     }
                     Err(err) => {
@@ -230,12 +306,14 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         Message::ToggleFileMenu => {
             app.show_file_menu = !app.show_file_menu;
             app.show_new_file_menu = false;
+            app.explorer_context_menu = None;
             Task::none()
         }
 
         Message::ToggleNewFileMenu => {
             app.show_new_file_menu = !app.show_new_file_menu;
             app.show_file_menu = false;
+            app.explorer_context_menu = None;
             Task::none()
         }
 
@@ -251,8 +329,10 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             app.open_tabs.push(OpenTab::untitled(index));
             app.active_tab_index = app.open_tabs.len() - 1;
             app.editor = iced::widget::text_editor::Content::new();
+            clear_editor_history(app);
             app.active_file_path = None;
             app.highlight_settings = crate::highlight::default_settings();
+            refresh_completions(app);
             app.status_message = Some("Created an untitled file".to_string());
             Task::none()
         }
@@ -283,6 +363,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             app.open_tabs.push(tab);
             app.active_tab_index = app.open_tabs.len() - 1;
             app.editor = iced::widget::text_editor::Content::with_text(&new_file.contents);
+            clear_editor_history(app);
             if let Some(tab) = app.open_tabs.get_mut(app.active_tab_index) {
                 tab.set_draft(app.editor.text());
                 tab.saved_content.clear();
@@ -292,6 +373,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             app.highlight_settings = app
                 .packages
                 .settings_for_path(std::path::Path::new(&new_file.name));
+            refresh_completions(app);
             app.status_message = Some(format!("Created a {package_name} file"));
             Task::none()
         }
@@ -306,6 +388,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         .unwrap_or_else(|| std::path::Path::new(&tab.label));
                     app.highlight_settings = app.packages.settings_for_path(path);
                 }
+                refresh_completions(app);
             } else {
                 app.status_message = Some(format!("Package '{package_id}' was not found"));
             }
@@ -327,6 +410,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
 
         Message::OpenFileClicked => {
             app.show_file_menu = false;
+            app.explorer_context_menu = None;
             Task::perform(
                 async {
                     rfd::AsyncFileDialog::new()
@@ -341,17 +425,151 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         }
 
         Message::ToggleFolder(path) => {
+            app.explorer_context_menu = None;
             toggle_folder_at_path(&mut app.file_tree, &path);
             Task::none()
         }
 
-        Message::RefreshExplorer => {
-            if let Some(root) = app.workspace_root.as_deref() {
-                let refreshed = build_file_nodes(root);
-                let mut refreshed = refreshed;
-                preserve_expanded_folders(&app.file_tree, &mut refreshed);
-                app.file_tree = refreshed;
+        Message::ExplorerPointerMoved { x, y } => {
+            if x.is_finite() && y.is_finite() {
+                app.explorer_pointer = (x, y);
             }
+            Task::none()
+        }
+
+        Message::OpenExplorerContextMenu { path, is_folder } => {
+            let (x, y) = app.explorer_pointer;
+            app.explorer_context_menu = Some(crate::app::state::ExplorerContextMenu {
+                path,
+                is_folder,
+                x,
+                y,
+            });
+            Task::none()
+        }
+
+        Message::CloseExplorerContextMenu => {
+            app.explorer_context_menu = None;
+            Task::none()
+        }
+
+        Message::CreateFileInFolder(parent) => {
+            app.explorer_context_menu = None;
+            app.explorer_dialog = Some(ExplorerDialog {
+                kind: ExplorerDialogKind::CreateFile { parent },
+                input: String::new(),
+                error: None,
+            });
+            Task::none()
+        }
+
+        Message::RenameExplorerFile(path) => {
+            app.explorer_context_menu = None;
+            let input = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            app.explorer_dialog = Some(ExplorerDialog {
+                kind: ExplorerDialogKind::RenameFile { path },
+                input,
+                error: None,
+            });
+            Task::none()
+        }
+
+        Message::DeleteExplorerFile(path) => {
+            app.explorer_context_menu = None;
+            app.explorer_dialog = Some(ExplorerDialog {
+                kind: ExplorerDialogKind::DeleteFile { path },
+                input: String::new(),
+                error: None,
+            });
+            Task::none()
+        }
+
+        Message::ExplorerDialogInput(input) => {
+            if let Some(dialog) = &mut app.explorer_dialog {
+                dialog.input = input;
+                dialog.error = None;
+            }
+            Task::none()
+        }
+
+        Message::ExplorerDialogCancel => {
+            app.explorer_dialog = None;
+            Task::none()
+        }
+
+        Message::ExplorerDialogSubmit => {
+            let Some(mut dialog) = app.explorer_dialog.take() else {
+                return Task::none();
+            };
+            match dialog.kind.clone() {
+                ExplorerDialogKind::CreateFile { parent } => {
+                    match create_file_in_folder(&parent, &dialog.input) {
+                        Ok(path) => {
+                            app.explorer_context_menu = None;
+                            refresh_explorer(app);
+                            expand_folder_path(&mut app.file_tree, &parent);
+                            app.status_message = Some(format!("Created {}", path.display()));
+                            return update(app, Message::OpenFile(path));
+                        }
+                        Err(error) => {
+                            dialog.error = Some(error.to_string());
+                            app.explorer_dialog = Some(dialog);
+                        }
+                    }
+                }
+                ExplorerDialogKind::RenameFile { path } => {
+                    match rename_explorer_file(&path, &dialog.input) {
+                        Ok(new_path) => {
+                            app.explorer_dialog = None;
+                            if new_path != path {
+                                for tab in &mut app.open_tabs {
+                                    if tab.path.as_ref() == Some(&path) {
+                                        tab.path = Some(new_path.clone());
+                                        tab.label = new_path
+                                            .file_name()
+                                            .map(|name| name.to_string_lossy().into_owned())
+                                            .unwrap_or_else(|| "Untitled".to_string());
+                                    }
+                                }
+                                if app.active_file_path.as_ref() == Some(&path) {
+                                    app.active_file_path = Some(new_path.clone());
+                                    app.highlight_settings =
+                                        app.packages.settings_for_path(&new_path);
+                                }
+                                app.status_message =
+                                    Some(format!("Renamed file to {}", new_path.display()));
+                            }
+                            refresh_explorer(app);
+                            refresh_completions(app);
+                        }
+                        Err(error) => {
+                            dialog.error = Some(error.to_string());
+                            app.explorer_dialog = Some(dialog);
+                        }
+                    }
+                }
+                ExplorerDialogKind::DeleteFile { path } => match fs::remove_file(&path) {
+                    Ok(()) => {
+                        app.explorer_dialog = None;
+                        close_deleted_file_tabs(app, &path);
+                        refresh_completions(app);
+                        refresh_explorer(app);
+                        app.status_message = Some(format!("Deleted {}", path.display()));
+                    }
+                    Err(error) => {
+                        dialog.error = Some(error.to_string());
+                        app.explorer_dialog = Some(dialog);
+                    }
+                },
+            }
+            Task::none()
+        }
+
+        Message::RefreshExplorer => {
+            refresh_explorer(app);
             Task::none()
         }
 
@@ -361,6 +579,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         }
 
         Message::OpenFile(path) => {
+            app.explorer_context_menu = None;
             match fs::read_to_string(&path) {
                 Ok(contents) => {
                     if let Some(idx) = app
@@ -371,6 +590,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         app.active_tab_index = idx;
                         if let Some(tab) = app.open_tabs.get(idx).cloned() {
                             app.editor = iced::widget::text_editor::Content::with_text(&tab.draft);
+                            clear_editor_history(app);
                         }
                     } else {
                         let mut tab = OpenTab::new(path.clone());
@@ -378,9 +598,11 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         app.open_tabs.push(tab);
                         app.active_tab_index = app.open_tabs.len() - 1;
                         app.editor = iced::widget::text_editor::Content::with_text(&contents);
+                        clear_editor_history(app);
                     }
                     app.highlight_settings = app.packages.settings_for_path(&path);
                     app.active_file_path = Some(path);
+                    refresh_completions(app);
                     app.status_message = None;
                 }
                 Err(err) => {
@@ -394,6 +616,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             if let Some(tab) = app.open_tabs.get(index).cloned() {
                 app.active_tab_index = index;
                 app.editor = iced::widget::text_editor::Content::with_text(&tab.draft);
+                clear_editor_history(app);
                 app.active_file_path = tab.path.clone();
                 if let Some(path) = &tab.path {
                     app.highlight_settings = app.packages.settings_for_path(path);
@@ -402,6 +625,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         .packages
                         .settings_for_path(std::path::Path::new(&tab.label));
                 }
+                refresh_completions(app);
                 app.status_message = None;
             }
             Task::none()
@@ -418,6 +642,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                 app.open_tabs.remove(index);
                 if app.open_tabs.is_empty() {
                     app.editor = iced::widget::text_editor::Content::new();
+                    clear_editor_history(app);
                     app.active_file_path = None;
                     app.highlight_settings = crate::highlight::default_settings();
                     app.active_tab_index = 0;
@@ -429,6 +654,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
 
                 if let Some(tab) = app.open_tabs.get(app.active_tab_index).cloned() {
                     app.editor = iced::widget::text_editor::Content::with_text(&tab.draft);
+                    clear_editor_history(app);
                     app.active_file_path = tab.path.clone();
                     if let Some(path) = &tab.path {
                         app.highlight_settings = app.packages.settings_for_path(path);
@@ -438,6 +664,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                             .settings_for_path(std::path::Path::new(&tab.label));
                     }
                 }
+                refresh_completions(app);
             }
             Task::none()
         }
@@ -525,6 +752,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         }
                         app.active_file_path = Some(path.clone());
                         app.highlight_settings = app.packages.settings_for_path(&path);
+                        refresh_completions(app);
                         app.status_message = Some(format!("Saved {}", path.display()));
                     }
                     Err(err) => app.status_message = Some(format!("Failed to save: {err}")),
@@ -627,7 +855,12 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         }
 
         Message::TerminalBytes(data) => {
-            app.terminal_parser.process(&data);
+            process_terminal_bytes(app, &data);
+            Task::none()
+        }
+
+        Message::OutputBytes(data) => {
+            app.output.extend_from_slice(&data);
             Task::none()
         }
 
@@ -654,7 +887,8 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         Some("Java Package was disabled before execution".to_string());
                     Task::none()
                 } else {
-                    app.active_panel = PanelTab::Terminal;
+                    app.active_panel = PanelTab::Output;
+                    app.output.clear();
                     app.status_message = None;
                     Task::run(
                         java_process_stream(
@@ -671,24 +905,30 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         Message::JavaProcessFinished(result) => {
             match result {
                 Ok(Some(code)) => {
-                    app.terminal_parser
-                        .process(format!("\nProcess exited with code {code}\n").as_bytes());
+                    app.output.extend_from_slice(
+                        format!("\nProcess exited with code {code}\n").as_bytes(),
+                    );
                 }
                 Ok(None) => {
-                    app.terminal_parser
-                        .process(b"\nProcess exited without an exit code\n");
+                    app.output
+                        .extend_from_slice(b"\nProcess exited without an exit code\n");
                 }
                 Err(error) => {
-                    app.terminal_parser
-                        .process(format!("\nJava process failed: {error}\n").as_bytes());
+                    app.output
+                        .extend_from_slice(format!("\nJava process failed: {error}\n").as_bytes());
                 }
             }
             Task::none()
         }
 
+        Message::ResourceUsageUpdated(processes) => {
+            app.resource_processes = processes;
+            Task::none()
+        }
+
         Message::ClearTerminal => {
-            app.terminal_parser =
-                vt100::Parser::new(app.terminal_rows, app.terminal_cols, 1000);
+            app.terminal_parser = vt100::Parser::new(app.terminal_rows, app.terminal_cols, 1000);
+            app.terminal_last_byte_was_cr = false;
             Task::none()
         }
 
@@ -718,6 +958,244 @@ fn apply_compilation_diagnostics(
     app.active_panel = PanelTab::Problems;
     app.problems = diagnostics;
     app.status_message = None;
+}
+
+fn process_terminal_bytes(app: &mut AppState, bytes: &[u8]) {
+    let mut normalized = Vec::with_capacity(bytes.len());
+    for &byte in bytes {
+        if byte == b'\n' && !app.terminal_last_byte_was_cr {
+            normalized.push(b'\r');
+        }
+        normalized.push(byte);
+        app.terminal_last_byte_was_cr = byte == b'\r';
+    }
+    app.terminal_parser.process(&normalized);
+}
+
+fn push_editor_undo(app: &mut AppState) {
+    push_editor_history(&mut app.editor_undo, app.editor.clone());
+    app.editor_redo.clear();
+}
+
+fn push_editor_history(
+    history: &mut Vec<iced::widget::text_editor::Content>,
+    content: iced::widget::text_editor::Content,
+) {
+    if history.len() == EDITOR_HISTORY_LIMIT {
+        history.remove(0);
+    }
+    history.push(content);
+}
+
+fn clear_editor_history(app: &mut AppState) {
+    app.editor_undo.clear();
+    app.editor_redo.clear();
+}
+
+fn sync_active_editor_draft(app: &mut AppState) {
+    if let Some(tab) = app.open_tabs.get_mut(app.active_tab_index) {
+        tab.set_draft(app.editor.text());
+    }
+}
+
+fn refresh_completions(app: &mut AppState) {
+    refresh_diagnostics(app);
+    let Some(tab) = app.open_tabs.get(app.active_tab_index) else {
+        app.completion_suggestions.clear();
+        app.completion_prefix_len = 0;
+        return;
+    };
+    let cursor = app.editor.cursor();
+    if cursor.selection.is_some() {
+        app.completion_suggestions.clear();
+        app.completion_prefix_len = 0;
+        return;
+    }
+
+    let Some(line) = app.editor.line(cursor.position.line) else {
+        app.completion_suggestions.clear();
+        app.completion_prefix_len = 0;
+        return;
+    };
+    let characters = line.text.chars().collect::<Vec<_>>();
+    let cursor_column = cursor.position.column.min(characters.len());
+    let token_start = characters[..cursor_column]
+        .iter()
+        .rposition(|character| !is_java_identifier_part(*character))
+        .map_or(0, |index| index + 1);
+    let token_end = characters[cursor_column..]
+        .iter()
+        .position(|character| !is_java_identifier_part(*character))
+        .map_or(characters.len(), |index| cursor_column + index);
+    if token_start == cursor_column
+        || cursor_column != token_end
+        || !is_java_identifier_start(characters[token_start])
+    {
+        app.completion_suggestions.clear();
+        app.completion_prefix_len = 0;
+        return;
+    }
+    let prefix = characters[token_start..cursor_column]
+        .iter()
+        .collect::<String>();
+    let prefix_byte_len = characters[..cursor_column]
+        .iter()
+        .map(|character| character.len_utf8())
+        .sum::<usize>();
+    let cursor_offset = app
+        .editor
+        .lines()
+        .take(cursor.position.line)
+        .map(|previous| previous.text.len() + previous.ending.as_str().len())
+        .sum::<usize>()
+        + prefix_byte_len;
+    let source = app.editor.text();
+    let path = tab.path.as_deref().unwrap_or_else(|| Path::new(&tab.label));
+    app.completion_suggestions = app
+        .packages
+        .completions(path, &source, &prefix, cursor_offset);
+    if characters.get(cursor_column) == Some(&'(') {
+        app.completion_suggestions.retain(|suggestion| {
+            suggestion.kind != crate::packages::CompletionKind::Method
+                || suggestion.label.strip_suffix("()") != Some(prefix.as_str())
+        });
+    }
+    app.completion_prefix_len = if app.completion_suggestions.is_empty() {
+        0
+    } else {
+        cursor_column - token_start
+    };
+}
+
+fn refresh_diagnostics(app: &mut AppState) {
+    let Some(tab) = app.open_tabs.get(app.active_tab_index) else {
+        app.problems.clear();
+        return;
+    };
+    let path = tab.path.as_deref().unwrap_or_else(|| Path::new(&tab.label));
+    app.problems = app.packages.diagnostics_for_path(path, &app.editor.text());
+}
+
+fn is_java_identifier_part(character: char) -> bool {
+    is_java_identifier_start(character) || character.is_numeric()
+}
+
+fn is_java_identifier_start(character: char) -> bool {
+    character.is_alphabetic() || character == '_' || character == '$'
+}
+
+fn smart_backspace(app: &mut AppState) {
+    let cursor = app.editor.cursor();
+    let delete_count = cursor.selection.is_none().then(|| {
+        app.editor.line(cursor.position.line).and_then(|line| {
+            let characters = line.text.chars().collect::<Vec<_>>();
+            indentation_backspace_count(&characters, cursor.position.column)
+        })
+    });
+    let delete_count = delete_count.flatten().unwrap_or(1);
+    for _ in 0..delete_count {
+        app.editor.perform(iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Backspace,
+        ));
+    }
+}
+
+fn insert_closing_brace(app: &mut AppState) {
+    let cursor = app.editor.cursor();
+    let delete_count = if cursor.selection.is_none() {
+        app.editor
+            .line(cursor.position.line)
+            .and_then(|line| {
+                let characters = line.text.chars().collect::<Vec<_>>();
+                let cursor_column = cursor.position.column.min(characters.len());
+                characters[..cursor_column]
+                    .iter()
+                    .all(|character| matches!(character, ' ' | '\t'))
+                    .then(|| {
+                        indentation_backspace_count(&characters[..cursor_column], cursor_column)
+                    })
+                    .flatten()
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
+    for _ in 0..delete_count {
+        app.editor.perform(iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Backspace,
+        ));
+    }
+    app.editor.perform(iced::widget::text_editor::Action::Edit(
+        iced::widget::text_editor::Edit::Insert('}'),
+    ));
+}
+
+fn indentation_backspace_count(line: &[char], cursor_column: usize) -> Option<usize> {
+    if cursor_column == 0 || cursor_column > line.len() {
+        return None;
+    }
+
+    let leading_whitespace = line
+        .iter()
+        .take_while(|character| matches!(character, ' ' | '\t'))
+        .count();
+    if cursor_column > leading_whitespace {
+        return None;
+    }
+
+    match line[cursor_column - 1] {
+        '\t' => Some(1),
+        ' ' => {
+            let consecutive_spaces = line[..cursor_column]
+                .iter()
+                .rev()
+                .take_while(|character| **character == ' ')
+                .count();
+            let spaces_to_previous_stop = match cursor_column % EDITOR_INDENT_WIDTH {
+                0 => EDITOR_INDENT_WIDTH,
+                remainder => remainder,
+            };
+            Some(consecutive_spaces.min(spaces_to_previous_stop))
+        }
+        _ => None,
+    }
+}
+
+fn accept_completion(app: &mut AppState, index: usize) {
+    let Some(suggestion) = app.completion_suggestions.get(index).cloned() else {
+        return;
+    };
+    if app.completion_prefix_len == 0 {
+        return;
+    }
+
+    push_editor_undo(app);
+    let has_existing_call_parenthesis = app
+        .editor
+        .line(app.editor.cursor().position.line)
+        .and_then(|line| line.text.chars().nth(app.editor.cursor().position.column))
+        == Some('(');
+    let insert_text = if suggestion.kind == crate::packages::CompletionKind::Method
+        && has_existing_call_parenthesis
+    {
+        suggestion
+            .insert_text
+            .strip_suffix("()")
+            .unwrap_or(&suggestion.insert_text)
+    } else {
+        &suggestion.insert_text
+    };
+    for _ in 0..app.completion_prefix_len {
+        app.editor.perform(iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Backspace,
+        ));
+    }
+    app.editor.perform(iced::widget::text_editor::Action::Edit(
+        iced::widget::text_editor::Edit::Paste(Arc::new(insert_text.to_string())),
+    ));
+    sync_active_editor_draft(app);
+    refresh_completions(app);
 }
 
 fn clamp_sidebar_width(width: f32, window_width: f32) -> f32 {
@@ -771,7 +1249,10 @@ fn resize_terminal(app: &mut AppState) -> Result<(), String> {
         || size.cols != app.terminal_cols
         || app.terminal_parser.screen().size() != (size.rows, size.cols)
     {
-        app.terminal_parser.set_size(size.rows, size.cols);
+        let contents = app.terminal_parser.screen().contents_formatted();
+        let mut resized = vt100::Parser::new(size.rows, size.cols, 1000);
+        resized.process(&contents);
+        app.terminal_parser = resized;
     }
     app.terminal_rows = size.rows;
     app.terminal_cols = size.cols;
@@ -865,6 +1346,7 @@ fn build_file_nodes(path: &Path) -> Vec<FileNode> {
             if p.is_dir() {
                 nodes.push(FileNode::Folder {
                     name,
+                    path: p.clone(),
                     expanded: false,
                     children: build_file_nodes(&p),
                 });
@@ -876,9 +1358,128 @@ fn build_file_nodes(path: &Path) -> Vec<FileNode> {
     nodes
 }
 
+fn create_file_in_folder(parent: &Path, name: &str) -> std::io::Result<std::path::PathBuf> {
+    if !valid_file_name(name) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Enter a file name without folder separators",
+        ));
+    }
+
+    let path = parent.join(name);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    Ok(path)
+}
+
+fn rename_explorer_file(path: &Path, name: &str) -> std::io::Result<std::path::PathBuf> {
+    if !valid_file_name(name) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Enter a file name without folder separators",
+        ));
+    }
+    if !path.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "The file no longer exists",
+        ));
+    }
+
+    let Some(parent) = path.parent() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "The file has no parent folder",
+        ));
+    };
+    let new_path = parent.join(name);
+    if new_path == path {
+        return Ok(new_path);
+    }
+    if new_path.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "A file with that name already exists",
+        ));
+    }
+    fs::rename(path, &new_path)?;
+    Ok(new_path)
+}
+
+fn valid_file_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+        && !name.trim().is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+}
+
+fn refresh_explorer(app: &mut AppState) {
+    if let Some(root) = app.workspace_root.as_deref() {
+        let mut refreshed = build_file_nodes(root);
+        preserve_expanded_folders(&app.file_tree, &mut refreshed);
+        app.file_tree = refreshed;
+    }
+}
+
+fn expand_folder_path(nodes: &mut [FileNode], target: &Path) {
+    for node in nodes {
+        if let FileNode::Folder {
+            path,
+            expanded,
+            children,
+            ..
+        } = node
+        {
+            if target.starts_with(path) {
+                *expanded = true;
+                expand_folder_path(children, target);
+            }
+        }
+    }
+}
+
+fn close_deleted_file_tabs(app: &mut AppState, path: &Path) {
+    let active_index = app.active_tab_index;
+    let removed_before_active = app
+        .open_tabs
+        .iter()
+        .take(active_index)
+        .filter(|tab| tab.path.as_deref() == Some(path))
+        .count();
+    app.open_tabs
+        .retain(|tab| tab.path.as_deref() != Some(path));
+
+    if app.open_tabs.is_empty() {
+        app.active_tab_index = 0;
+        app.active_file_path = None;
+        app.editor = iced::widget::text_editor::Content::new();
+        app.highlight_settings = crate::highlight::default_settings();
+        clear_editor_history(app);
+        return;
+    }
+
+    app.active_tab_index = active_index
+        .saturating_sub(removed_before_active)
+        .min(app.open_tabs.len() - 1);
+    let tab = app.open_tabs[app.active_tab_index].clone();
+    app.editor = iced::widget::text_editor::Content::with_text(&tab.draft);
+    app.active_file_path = tab.path.clone();
+    let highlight_path = tab
+        .path
+        .unwrap_or_else(|| Path::new(&tab.label).to_path_buf());
+    app.highlight_settings = app.packages.settings_for_path(&highlight_path);
+    clear_editor_history(app);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SidebarItem, update};
+    use super::{
+        SidebarItem, build_file_nodes, create_file_in_folder, refresh_completions, update,
+    };
     use crate::{
         app::{
             message::Message,
@@ -887,8 +1488,313 @@ mod tests {
         models::open_tab::OpenTab,
         packages::{JavaPackage, Package, compile_sources_with_java, parse_diagnostics},
     };
+    use iced::widget::text_editor::{Action, Edit};
     use std::path::PathBuf;
     use std::sync::Arc;
+
+    #[test]
+    fn editor_undo_and_redo_restore_text_and_tab_draft() {
+        let mut app = AppState::default();
+        app.open_tabs.push(OpenTab::untitled(1));
+
+        let _ = update(
+            &mut app,
+            Message::EditorEdit(Action::Edit(Edit::Insert('x'))),
+        );
+        assert_eq!(app.editor.text(), "x");
+        assert_eq!(app.open_tabs[0].draft, "x");
+
+        let _ = update(&mut app, Message::EditorUndo);
+        assert_eq!(app.editor.text(), "");
+        assert_eq!(app.open_tabs[0].draft, "");
+
+        let _ = update(&mut app, Message::EditorRedo);
+        assert_eq!(app.editor.text(), "x");
+        assert_eq!(app.open_tabs[0].draft, "x");
+    }
+
+    #[test]
+    fn editor_indent_is_inserted_and_undone_as_one_action() {
+        let mut app = AppState::default();
+        app.open_tabs.push(OpenTab::untitled(1));
+
+        let _ = update(&mut app, Message::EditorIndent);
+        assert_eq!(app.editor.text(), "    ");
+        assert_eq!(app.open_tabs[0].draft, "    ");
+
+        let _ = update(&mut app, Message::EditorUndo);
+        assert_eq!(app.editor.text(), "");
+        assert_eq!(app.open_tabs[0].draft, "");
+    }
+
+    #[test]
+    fn editor_newline_preserves_and_increases_nested_indentation() {
+        let mut app = AppState::default();
+        let source = "class Main {\n    void run() {";
+        let mut tab = OpenTab::untitled(1);
+        tab.set_content(source.to_string());
+        app.open_tabs.push(tab);
+        app.editor = iced::widget::text_editor::Content::with_text(source);
+        app.editor.move_to(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position {
+                line: 1,
+                column: "    void run() {".chars().count(),
+            },
+            selection: None,
+        });
+
+        let _ = update(&mut app, Message::EditorNewline);
+        assert_eq!(app.editor.text(), format!("{source}\n        "));
+
+        let _ = update(&mut app, Message::EditorNewline);
+        assert_eq!(app.editor.text(), format!("{source}\n        \n        "));
+        assert_eq!(app.open_tabs[0].draft, app.editor.text());
+
+        let _ = update(&mut app, Message::EditorUndo);
+        assert_eq!(app.editor.text(), format!("{source}\n        "));
+    }
+
+    #[test]
+    fn editor_backspace_removes_an_indentation_level() {
+        let mut app = AppState::default();
+        let source = "        ";
+        let mut tab = OpenTab::untitled(1);
+        tab.set_content(source.to_string());
+        app.open_tabs.push(tab);
+        app.editor = iced::widget::text_editor::Content::with_text(source);
+        app.editor.move_to(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position { line: 0, column: 8 },
+            selection: None,
+        });
+
+        let _ = update(&mut app, Message::EditorEdit(Action::Edit(Edit::Backspace)));
+
+        assert_eq!(app.editor.text(), "    ");
+        let _ = update(&mut app, Message::EditorUndo);
+        assert_eq!(app.editor.text(), source);
+    }
+
+    #[test]
+    fn editor_closing_brace_dedents_before_inserting() {
+        let mut app = AppState::default();
+        let source = "        ";
+        let mut tab = OpenTab::untitled(1);
+        tab.set_content(source.to_string());
+        app.open_tabs.push(tab);
+        app.editor = iced::widget::text_editor::Content::with_text(source);
+        app.editor.move_to(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position { line: 0, column: 8 },
+            selection: None,
+        });
+
+        let _ = update(
+            &mut app,
+            Message::EditorEdit(Action::Edit(Edit::Insert('}'))),
+        );
+
+        assert_eq!(app.editor.text(), "    }");
+        let _ = update(&mut app, Message::EditorUndo);
+        assert_eq!(app.editor.text(), source);
+    }
+
+    #[test]
+    fn java_keyword_completion_replaces_the_typed_prefix() {
+        let mut app = AppState::default();
+        let path = PathBuf::from("Main.java");
+        app.open_tabs.push(OpenTab::new(path.clone()));
+        app.active_file_path = Some(path);
+
+        for character in "pu".chars() {
+            let _ = update(
+                &mut app,
+                Message::EditorEdit(Action::Edit(Edit::Insert(character))),
+            );
+        }
+        let public_index = app
+            .completion_suggestions
+            .iter()
+            .position(|suggestion| suggestion.label == "public")
+            .expect("public keyword suggestion");
+
+        let _ = update(&mut app, Message::AcceptCompletion(public_index));
+
+        assert_eq!(app.editor.text(), "public");
+        assert!(app.completion_suggestions.is_empty());
+    }
+
+    #[test]
+    fn java_completions_stay_hidden_for_a_complete_word_or_mid_word_cursor() {
+        let mut app = AppState::default();
+        let path = PathBuf::from("Main.java");
+        let source = "public class Main {}";
+        let mut tab = OpenTab::new(path.clone());
+        tab.set_content(source.to_string());
+        app.open_tabs.push(tab);
+        app.editor = iced::widget::text_editor::Content::with_text(source);
+        app.active_file_path = Some(path);
+
+        app.editor.move_to(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position { line: 0, column: 2 },
+            selection: None,
+        });
+        refresh_completions(&mut app);
+        assert!(app.completion_suggestions.is_empty());
+
+        app.editor.move_to(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position { line: 0, column: 6 },
+            selection: None,
+        });
+        refresh_completions(&mut app);
+        assert!(app.completion_suggestions.is_empty());
+    }
+
+    #[test]
+    fn java_type_completion_suggests_string() {
+        let mut app = AppState::default();
+        let path = PathBuf::from("Main.java");
+        app.open_tabs.push(OpenTab::new(path.clone()));
+        app.active_file_path = Some(path);
+
+        for character in "Strin".chars() {
+            let _ = update(
+                &mut app,
+                Message::EditorEdit(Action::Edit(Edit::Insert(character))),
+            );
+        }
+        let string_index = app
+            .completion_suggestions
+            .iter()
+            .position(|suggestion| suggestion.label == "String")
+            .expect("String type suggestion");
+
+        let _ = update(&mut app, Message::AcceptCompletion(string_index));
+
+        assert_eq!(app.editor.text(), "String");
+    }
+
+    #[test]
+    fn editor_updates_live_java_diagnostics_after_text_changes() {
+        let mut app = AppState::default();
+        let path = PathBuf::from("Main.java");
+        let source = "class Main { void run() { int unused = 1; System.out.println(missing); } }";
+        let mut tab = OpenTab::new(path.clone());
+        tab.set_content(source.to_string());
+        app.open_tabs.push(tab);
+        app.editor = iced::widget::text_editor::Content::with_text(source);
+        app.editor.move_to(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position {
+                line: 0,
+                column: source.chars().count(),
+            },
+            selection: None,
+        });
+        app.active_file_path = Some(path);
+
+        let _ = update(
+            &mut app,
+            Message::EditorEdit(Action::Edit(Edit::Insert(' '))),
+        );
+
+        assert_eq!(app.problems.len(), 2);
+        assert!(app.problems.iter().any(|diagnostic| {
+            diagnostic.severity == "WARNING" && diagnostic.message.contains("unused")
+        }));
+        assert!(app.problems.iter().any(|diagnostic| {
+            diagnostic.severity == "ERROR" && diagnostic.message.contains("missing")
+        }));
+    }
+
+    #[test]
+    fn java_completions_disappear_when_the_package_is_disabled() {
+        let mut app = AppState::default();
+        let path = PathBuf::from("Main.java");
+        app.open_tabs.push(OpenTab::new(path.clone()));
+        app.active_file_path = Some(path);
+
+        for character in "pu".chars() {
+            let _ = update(
+                &mut app,
+                Message::EditorEdit(Action::Edit(Edit::Insert(character))),
+            );
+        }
+        assert!(!app.completion_suggestions.is_empty());
+
+        let _ = update(&mut app, Message::TogglePackage("java".to_string()));
+
+        assert!(app.completion_suggestions.is_empty());
+    }
+
+    #[test]
+    fn java_method_completion_suggests_and_inserts_methods_from_the_file() {
+        let mut app = AppState::default();
+        let path = PathBuf::from("Main.java");
+        let source = "class Main { void calculateValue() {} void test() { ca";
+        let mut tab = OpenTab::new(path.clone());
+        tab.set_content(source.to_string());
+        app.open_tabs.push(tab);
+        app.editor = iced::widget::text_editor::Content::with_text(source);
+        app.editor.move_to(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position {
+                line: 0,
+                column: source.chars().count(),
+            },
+            selection: None,
+        });
+        app.active_file_path = Some(path);
+
+        let _ = update(
+            &mut app,
+            Message::EditorEdit(Action::Edit(Edit::Insert('l'))),
+        );
+        let method_index = app
+            .completion_suggestions
+            .iter()
+            .position(|suggestion| suggestion.label == "calculateValue()")
+            .expect("method declared in the file");
+
+        let _ = update(&mut app, Message::AcceptCompletion(method_index));
+
+        assert!(app.editor.text().ends_with("calculateValue()"));
+        assert!(app.completion_suggestions.is_empty());
+    }
+
+    #[test]
+    fn terminal_bare_linefeeds_start_each_line_at_column_zero() {
+        let mut app = AppState::default();
+        let _ = update(
+            &mut app,
+            Message::TerminalBytes(b"first line\nsecond line\nthird line\n".to_vec()),
+        );
+
+        let contents = app.terminal_parser.screen().contents();
+        assert!(contents.lines().any(|line| line.starts_with("first line")));
+        assert!(contents.lines().any(|line| line.starts_with("second line")));
+        assert!(contents.lines().any(|line| line.starts_with("third line")));
+    }
+
+    #[test]
+    fn terminal_output_survives_panel_resize() {
+        let mut app = AppState::default();
+        let _ = update(
+            &mut app,
+            Message::TerminalBytes(b"persistent terminal output\n".to_vec()),
+        );
+
+        let _ = update(
+            &mut app,
+            Message::WindowResized {
+                width: 900.0,
+                height: 600.0,
+            },
+        );
+
+        assert!(
+            app.terminal_parser
+                .screen()
+                .contents()
+                .contains("persistent terminal output")
+        );
+    }
 
     #[test]
     fn package_toggle_refreshes_active_java_highlighting_and_restores_it() {
@@ -988,10 +1894,7 @@ mod tests {
 
         let _ = update(
             &mut app,
-            Message::LayoutResizePointerMoved {
-                x: 0.0,
-                y: 10000.0,
-            },
+            Message::LayoutResizePointerMoved { x: 0.0, y: 10000.0 },
         );
         assert_eq!(app.panel_height, 100.0);
     }
@@ -1001,14 +1904,79 @@ mod tests {
         let mut app = AppState::default();
         app.sidebar_open = false;
 
-        let _ = update(
-            &mut app,
-            Message::OpenPackageSettings("java".to_string()),
-        );
+        let _ = update(&mut app, Message::OpenPackageSettings("java".to_string()));
 
         assert!(app.sidebar_open);
         assert_eq!(app.selected_sidebar, SidebarItem::Packages);
         assert_eq!(app.selected_package.as_deref(), Some("java"));
+    }
+
+    #[test]
+    fn explorer_file_creation_rejects_paths_and_never_overwrites() {
+        let directory = tempfile::tempdir().expect("create temporary directory");
+        let nested = directory.path().join("nested");
+        std::fs::create_dir(&nested).expect("create nested folder");
+        let created = create_file_in_folder(&nested, "notes.txt").expect("create file in folder");
+        assert!(created.is_file());
+
+        assert!(create_file_in_folder(&nested, "notes.txt").is_err());
+        assert!(create_file_in_folder(&nested, "../outside.txt").is_err());
+        assert!(!directory.path().join("outside.txt").exists());
+    }
+
+    #[test]
+    fn explorer_rename_updates_an_open_tab_path() {
+        let directory = tempfile::tempdir().expect("create temporary directory");
+        let original = directory.path().join("before.txt");
+        std::fs::write(&original, "saved").expect("write source file");
+
+        let mut app = AppState::default();
+        app.workspace_root = Some(directory.path().to_path_buf());
+        app.file_tree = build_file_nodes(directory.path());
+        let mut tab = OpenTab::new(original.clone());
+        tab.set_content("saved".to_string());
+        tab.set_draft("edited".to_string());
+        app.open_tabs.push(tab);
+        app.editor = iced::widget::text_editor::Content::with_text("edited");
+        app.active_file_path = Some(original.clone());
+
+        let renamed = directory.path().join("after.txt");
+        let _ = update(&mut app, Message::RenameExplorerFile(original.clone()));
+        let _ = update(
+            &mut app,
+            Message::ExplorerDialogInput("after.txt".to_string()),
+        );
+        let _ = update(&mut app, Message::ExplorerDialogSubmit);
+
+        assert!(!original.exists());
+        assert!(renamed.exists());
+        assert_eq!(app.open_tabs[0].path.as_ref(), Some(&renamed));
+        assert_eq!(app.active_file_path.as_ref(), Some(&renamed));
+        assert_eq!(app.editor.text(), "edited");
+        assert!(app.open_tabs[0].dirty);
+    }
+
+    #[test]
+    fn explorer_delete_waits_for_confirmation_and_closes_the_deleted_tab() {
+        let directory = tempfile::tempdir().expect("create temporary directory");
+        let path = directory.path().join("remove.txt");
+        std::fs::write(&path, "content").expect("write file");
+
+        let mut app = AppState::default();
+        let mut tab = OpenTab::new(path.clone());
+        tab.set_content("content".to_string());
+        app.open_tabs.push(tab);
+        app.editor = iced::widget::text_editor::Content::with_text("content");
+        app.active_file_path = Some(path.clone());
+
+        let _ = update(&mut app, Message::DeleteExplorerFile(path.clone()));
+        assert!(path.exists());
+        assert!(app.explorer_dialog.is_some());
+
+        let _ = update(&mut app, Message::ExplorerDialogSubmit);
+        assert!(!path.exists());
+        assert!(app.open_tabs.is_empty());
+        assert!(app.active_file_path.is_none());
     }
 
     #[test]
@@ -1071,7 +2039,8 @@ mod tests {
         );
         assert!(task.units() > 0);
         assert!(app.problems.is_empty());
-        assert_eq!(app.active_panel, PanelTab::Terminal);
+        assert_eq!(app.active_panel, PanelTab::Output);
+        assert!(app.output.is_empty());
     }
 
     #[test]

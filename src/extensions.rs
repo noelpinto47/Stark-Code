@@ -13,7 +13,11 @@ impl Extension {
         self.required_packages.iter().find_map(|package_id| {
             if packages.is_enabled(package_id) {
                 None
-            } else if packages.entries().iter().any(|entry| entry.package.id() == package_id) {
+            } else if packages
+                .entries()
+                .iter()
+                .any(|entry| entry.package.id() == package_id)
+            {
                 Some(format!("{package_id} package is disabled"))
             } else {
                 Some(format!("Required package {package_id} is missing"))

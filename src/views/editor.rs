@@ -10,6 +10,7 @@ use iced_highlighter::Highlighter;
 use crate::{
     app::message::Message,
     app::state::AppState,
+    packages::CompletionKind,
     theme,
     views::{panels::main_panel, settings},
     widgets::icons::{self, Icon},
@@ -79,6 +80,26 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
 
     if app.show_settings {
         settings::modal(base, app)
+    } else if app.explorer_dialog.is_some() {
+        stack![
+            base,
+            mouse_area(
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(|_theme| iced::widget::container::Style {
+                        background: Some(Background::Color(Color::from_rgba8(0, 0, 0, 0.55))),
+                        ..Default::default()
+                    })
+            )
+            .on_press(Message::ExplorerDialogCancel),
+            container(opaque(extended_sidebar::explorer_dialog(app)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+        ]
+        .into()
     } else if app.show_file_menu {
         stack![
             base,
@@ -175,12 +196,21 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
 
     let breadcrumbs = breadcrumbs(app);
     let editor_area: Element<'_, Message> = if app.open_tabs.is_empty() {
-        welcome_editor(app)
+        welcome_editor()
     } else {
+        stack![
             row![
                 line_number_gutter(app),
                 text_editor(&app.editor)
+                    .id("source-editor")
                     .placeholder("Start typing...")
+                    .key_binding(move |key_press| {
+                        editor_key_binding(
+                            key_press,
+                            app.active_tab_index,
+                            !app.completion_suggestions.is_empty(),
+                        )
+                    })
                     .on_action(Message::EditorEdit)
                     .font(iced::Font::with_name("Source Code Pro"))
                     .size(app.editor_font_size as f32)
@@ -203,8 +233,11 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
                         selection: theme::ACCENT,
                     }),
             ]
-            .height(Length::Fill)
-            .into()
+            .height(Length::Fill),
+            completion_suggestions(app),
+        ]
+        .height(Length::Fill)
+        .into()
     };
 
     let editor = container(editor_area)
@@ -279,6 +312,102 @@ fn line_number_gutter(app: &AppState) -> Element<'_, Message> {
     .into()
 }
 
+fn completion_suggestions(app: &AppState) -> Element<'_, Message> {
+    if app.completion_suggestions.is_empty() {
+        return Space::new().into();
+    }
+
+    let items = app
+        .completion_suggestions
+        .iter()
+        .take(8)
+        .enumerate()
+        .map(|(index, suggestion)| {
+            let kind = match suggestion.kind {
+                CompletionKind::Keyword => "keyword",
+                CompletionKind::Method => "method",
+                CompletionKind::Type => "type",
+            };
+            button(
+                column![
+                    text(&suggestion.label).size(12).color(TEXT_PRIMARY),
+                    text(kind).size(9).color(TEXT_MUTED),
+                ]
+                .spacing(1),
+            )
+            .on_press(Message::AcceptCompletion(index))
+            .width(Length::Fill)
+            .padding([5, 9])
+            .style(|_theme, status| iced::widget::button::Style {
+                background: (status == button::Status::Hovered)
+                    .then_some(Background::Color(Color::from_rgb8(48, 48, 52))),
+                text_color: TEXT_PRIMARY,
+                border: Border {
+                    width: 1.0,
+                    radius: 4.0.into(),
+                    color: Color::from_rgb8(48, 48, 52),
+                },
+                shadow: Shadow::default(),
+                snap: false,
+            })
+            .into()
+        })
+        .collect::<Vec<Element<'_, Message>>>();
+
+    let visible_count = app.completion_suggestions.len().min(8);
+    let popup_height = visible_count as f32 * 42.0 + 8.0;
+    let editor_height = (app.window_height
+        - 44.0
+        - 38.0
+        - 30.0
+        - 27.0
+        - if app.show_panel {
+            app.panel_height
+        } else {
+            0.0
+        }
+        - 32.0)
+        .max(popup_height);
+    let position = app.editor.cursor().position;
+    let font_size = app.editor_font_size as f32;
+    let line_height = font_size * 1.3;
+    let sidebar_width = if app.sidebar_open {
+        app.sidebar_width + 8.0
+    } else {
+        0.0
+    };
+    let x = (48.0 + position.column as f32 * font_size * 0.6)
+        .min((app.window_width - sidebar_width - 49.0 - 340.0).max(0.0));
+    let y = (8.0 + (position.line as f32 + 1.0) * line_height)
+        .min((editor_height - popup_height).max(0.0));
+
+    container(
+        container(
+            scrollable(column(items).spacing(1)).height(Length::Fixed(popup_height.min(344.0))),
+        )
+        .width(Length::Fixed(320.0))
+        .padding(3)
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(Color::from_rgb8(30, 30, 33))),
+            border: Border {
+                width: 1.0,
+                radius: 5.0.into(),
+                color: Color::from_rgb8(68, 68, 72),
+            },
+            shadow: Shadow {
+                color: Color::from_rgba8(0, 0, 0, 0.4),
+                offset: iced::Vector::new(0.0, 3.0),
+                blur_radius: 10.0,
+            },
+            ..Default::default()
+        }),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .padding([y as u16, x as u16])
+    .into()
+}
+
 fn line_number_labels(content: &text_editor::Content) -> Vec<String> {
     (1..=content.line_count())
         .map(|line| line.to_string())
@@ -335,25 +464,149 @@ fn breadcrumbs(app: &AppState) -> Element<'_, Message> {
     crumbs = crumbs.push(file_crumb);
 
     container(crumbs)
-    .width(Length::Fill)
-    .height(Length::Fixed(30.0))
-    .padding([0, 16])
-    .style(|_theme| iced::widget::container::Style {
-        background: Some(Background::Color(EDITOR_BG)),
-        border: Border {
-            width: 0.0,
-            radius: 0.0.into(),
-            color: Color::TRANSPARENT,
-        },
-        ..Default::default()
-    })
-    .into()
+        .width(Length::Fill)
+        .height(Length::Fixed(30.0))
+        .padding([0, 16])
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(EDITOR_BG)),
+            border: Border {
+                width: 0.0,
+                radius: 0.0.into(),
+                color: Color::TRANSPARENT,
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn editor_key_binding(
+    key_press: iced::widget::text_editor::KeyPress,
+    active_tab_index: usize,
+    completions_available: bool,
+) -> Option<iced::widget::text_editor::Binding<Message>> {
+    if matches!(
+        key_press.status,
+        iced::widget::text_editor::Status::Focused { .. }
+    ) {
+        if matches!(
+            key_press.modified_key,
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+        ) {
+            return Some(iced::widget::text_editor::Binding::Custom(
+                Message::EditorNewline,
+            ));
+        }
+
+        if matches!(
+            key_press.modified_key,
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab)
+        ) {
+            return Some(iced::widget::text_editor::Binding::Custom(
+                if completions_available {
+                    Message::AcceptCompletion(0)
+                } else {
+                    Message::EditorIndent
+                },
+            ));
+        }
+
+        if key_press.modifiers.command() {
+            let key = key_press
+                .key
+                .to_latin(key_press.physical_key)
+                .map(|key| key.to_ascii_lowercase());
+            if let Some(binding) =
+                editor_command_binding(key_press.modifiers, key, active_tab_index)
+            {
+                return Some(binding);
+            }
+        }
+    }
+
+    iced::widget::text_editor::Binding::from_key_press(key_press)
+}
+
+fn editor_command_binding(
+    modifiers: iced::keyboard::Modifiers,
+    key: Option<char>,
+    active_tab_index: usize,
+) -> Option<iced::widget::text_editor::Binding<Message>> {
+    use iced::widget::text_editor::Binding;
+
+    if !modifiers.command() {
+        return None;
+    }
+
+    let message = match key? {
+        's' if modifiers.shift() => Message::SaveAsClicked,
+        's' => Message::Save,
+        'c' => return Some(Binding::Copy),
+        'x' => return Some(Binding::Cut),
+        'v' => return Some(Binding::Paste),
+        'a' => return Some(Binding::SelectAll),
+        'z' if modifiers.shift() => Message::EditorRedo,
+        'z' => Message::EditorUndo,
+        'y' if !cfg!(target_os = "macos") => Message::EditorRedo,
+        'o' => Message::OpenFileClicked,
+        'n' => Message::NewFile,
+        'r' => Message::RunActiveJava,
+        'w' => Message::CloseTab(active_tab_index),
+        _ => return None,
+    };
+
+    Some(Binding::Custom(message))
 }
 
 #[cfg(test)]
-mod line_number_tests {
-    use super::line_number_labels;
-    use iced::widget::text_editor::{Action, Content, Edit};
+mod editor_tests {
+    use super::{editor_command_binding, line_number_labels};
+    use crate::app::message::Message;
+    use iced::{
+        keyboard::Modifiers,
+        widget::text_editor::{Action, Binding, Content, Edit},
+    };
+
+    #[test]
+    fn command_shortcuts_map_to_editor_and_file_actions() {
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        assert!(matches!(
+            editor_command_binding(command, Some('s'), 0),
+            Some(Binding::Custom(Message::Save))
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('c'), 0),
+            Some(Binding::Copy)
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('x'), 0),
+            Some(Binding::Cut)
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('v'), 0),
+            Some(Binding::Paste)
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('a'), 0),
+            Some(Binding::SelectAll)
+        ));
+        assert!(matches!(
+            editor_command_binding(command | Modifiers::SHIFT, Some('s'), 0),
+            Some(Binding::Custom(Message::SaveAsClicked))
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('z'), 0),
+            Some(Binding::Custom(Message::EditorUndo))
+        ));
+        assert!(matches!(
+            editor_command_binding(command | Modifiers::SHIFT, Some('z'), 0),
+            Some(Binding::Custom(Message::EditorRedo))
+        ));
+        assert!(editor_command_binding(Modifiers::empty(), Some('s'), 0).is_none());
+    }
 
     #[test]
     fn line_numbers_follow_inserted_and_removed_lines() {
@@ -368,72 +621,12 @@ mod line_number_tests {
     }
 }
 
-fn welcome_editor(app: &AppState) -> Element<'_, Message> {
-    let mut actions = row![];
-    let mut emphasized = true;
-    for entry in app.packages.enabled_entries() {
-        actions = actions.push(welcome_action(
-            format!("New {} File", entry.name),
-            Message::NewPackageFile(entry.package.id().to_string()),
-            emphasized,
-        ));
-        emphasized = false;
-    }
-    actions = actions
-        .push(welcome_action(
-            "Plain Text File",
-            Message::NewFile,
-            emphasized,
-        ))
-        .push(welcome_action(
-            "Open File",
-            Message::OpenFileClicked,
-            false,
-        ))
-        .push(welcome_action(
-            "Open Folder",
-            Message::OpenFolderClicked,
-            false,
-        ));
-
-    let mut quick_start_items = column![quick_start_item(
-        Icon::FolderOpen,
-        "Open a workspace".to_string(),
-        "Browse and edit project files".to_string(),
-        Message::OpenFolderClicked,
-    ),];
-    quick_start_items = quick_start_items.push(quick_start_item(
-        Icon::File,
-        "Create a plain text file".to_string(),
-        "Start with an empty file".to_string(),
-        Message::NewFile,
-    ));
-    for entry in app.packages.enabled_entries() {
-        quick_start_items = quick_start_items.push(quick_start_item(
-            entry.package.file_icon(),
-            format!("Create a {} file", entry.name),
-            entry.description.to_string(),
-            Message::NewPackageFile(entry.package.id().to_string()),
-        ));
-    }
-    let quick_start = container(
-        column![
-            text("QUICK START").size(10).color(TEXT_MUTED),
-            quick_start_items.spacing(12),
-        ]
-        .spacing(14),
-    )
-    .padding([16, 18])
-    .style(|_theme| iced::widget::container::Style {
-        background: Some(Background::Color(theme::SURFACE)),
-        border: Border {
-            width: 1.0,
-            radius: 9.0.into(),
-            color: Color::from_rgb8(49, 49, 53),
-        },
-        ..Default::default()
-    });
-
+fn welcome_editor() -> Element<'static, Message> {
+    let actions = row![
+        welcome_action("Open File", Message::OpenFileClicked, true),
+        welcome_action("Open Folder", Message::OpenFolderClicked, false),
+    ]
+    .spacing(0);
     let content = column![
         container(text("S").size(22).color(theme::BG))
             .padding([8, 15])
@@ -450,7 +643,6 @@ fn welcome_editor(app: &AppState) -> Element<'_, Message> {
             .size(13)
             .color(TEXT_MUTED),
         actions,
-        quick_start,
     ]
     .spacing(16)
     .align_x(alignment::Horizontal::Center);
@@ -461,41 +653,6 @@ fn welcome_editor(app: &AppState) -> Element<'_, Message> {
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .into()
-}
-
-fn quick_start_item<'a>(
-    icon_name: Icon,
-    title: String,
-    description: String,
-    message: Message,
-) -> Element<'a, Message> {
-    button(
-        row![
-            icons::icon(icon_name, theme::ACCENT, 16.0),
-            column![
-                text(title).size(12).color(TEXT_PRIMARY),
-                text(description).size(11).color(TEXT_MUTED),
-            ]
-            .spacing(4),
-        ]
-        .spacing(10)
-        .align_y(alignment::Vertical::Center),
-    )
-    .width(Length::Fill)
-    .on_press(message)
-    .padding([5, 6])
-    .style(|_theme, status| iced::widget::button::Style {
-        background: (status == button::Status::Hovered)
-            .then_some(Background::Color(Color::from_rgb8(48, 48, 52))),
-        text_color: TEXT_PRIMARY,
-        border: Border {
-            radius: 5.0.into(),
-            ..Border::default()
-        },
-        shadow: Shadow::default(),
-        snap: false,
-    })
-    .into()
 }
 
 fn welcome_action(
@@ -543,11 +700,7 @@ fn tab_navigation_button(
 ) -> iced::widget::Button<'static, Message> {
     button(icons::icon(
         icon_name,
-        if enabled {
-            TEXT_PRIMARY
-        } else {
-            TEXT_MUTED
-        },
+        if enabled { TEXT_PRIMARY } else { TEXT_MUTED },
         15.0,
     ))
     .on_press(Message::SwitchTab(index))
@@ -601,7 +754,13 @@ fn dynamic_tab<'a>(
         tab_contents = tab_contents.push(icons::icon(Icon::CircleDot, theme::ACCENT, 8.0));
     }
 
-    let select = button(tab_contents)
+    let select = button(
+        container(tab_contents)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(alignment::Horizontal::Left)
+            .center_y(Length::Fill),
+    )
     .width(Length::Fill)
     .height(Length::Fill)
     .on_press(Message::SwitchTab(index))

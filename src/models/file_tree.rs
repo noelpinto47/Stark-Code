@@ -8,6 +8,7 @@ pub enum FileNode {
     },
     Folder {
         name: String,
+        path: PathBuf,
         expanded: bool,
         children: Vec<FileNode>,
     },

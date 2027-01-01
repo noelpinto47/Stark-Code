@@ -1,4 +1,4 @@
-use crate::app::state::{PanelTab, SettingsSection};
+use crate::app::state::{PanelTab, ProcessUsage, SettingsSection};
 use crate::packages::{CompilationOutput, Diagnostic};
 use crate::widgets::sidebar::SidebarMessage;
 use iced::widget::text_editor;
@@ -11,6 +11,10 @@ use std::sync::{Arc, Mutex};
 pub enum Message {
     Sidebar(SidebarMessage),
     EditorEdit(text_editor::Action),
+    EditorIndent,
+    EditorNewline,
+    EditorUndo,
+    EditorRedo,
     CloseSettings,
     SelectSettingsSection(SettingsSection),
     SettingsSearchChanged(String),
@@ -32,6 +36,21 @@ pub enum Message {
     FolderOpened(Option<PathBuf>),
     OpenFileCompleted(Option<PathBuf>),
     ToggleFolder(Vec<usize>),
+    ExplorerPointerMoved {
+        x: f32,
+        y: f32,
+    },
+    OpenExplorerContextMenu {
+        path: PathBuf,
+        is_folder: bool,
+    },
+    CloseExplorerContextMenu,
+    CreateFileInFolder(PathBuf),
+    RenameExplorerFile(PathBuf),
+    DeleteExplorerFile(PathBuf),
+    ExplorerDialogInput(String),
+    ExplorerDialogSubmit,
+    ExplorerDialogCancel,
     RefreshExplorer,
     SearchQueryChanged(String),
     OpenFile(PathBuf),
@@ -43,9 +62,15 @@ pub enum Message {
     RunActiveJava,
     SidebarResizeStarted,
     PanelResizeStarted,
-    LayoutResizePointerMoved { x: f32, y: f32 },
+    LayoutResizePointerMoved {
+        x: f32,
+        y: f32,
+    },
     LayoutResizeFinished,
-    WindowResized { width: f32, height: f32 },
+    WindowResized {
+        width: f32,
+        height: f32,
+    },
     WindowDrag,
     #[cfg(not(target_os = "macos"))]
     WindowMinimize,
@@ -54,12 +79,15 @@ pub enum Message {
     #[cfg(not(target_os = "macos"))]
     WindowClose,
     TerminalBytes(Vec<u8>),
+    OutputBytes(Vec<u8>),
     ClearTerminal,
     TerminalInputChanged(String),
     TerminalInputSubmit,
     TerminalStarted(PtyHandle, WriterHandle),
     RunCompilationCompleted(Result<RunCompilation, String>),
     JavaProcessFinished(Result<Option<i32>, String>),
+    ResourceUsageUpdated(Vec<ProcessUsage>),
+    AcceptCompletion(usize),
 }
 
 #[derive(Debug, Clone)]

@@ -26,7 +26,6 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         tab("Output", PanelTab::Output, app.active_panel),
         tab("Debug Console", PanelTab::DebugConsole, app.active_panel),
         tab("Terminal", PanelTab::Terminal, app.active_panel),
-        tab("Ports", PanelTab::Ports, app.active_panel),
         Space::new().width(Length::Fill),
         close_button(),
     ]
@@ -50,22 +49,11 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
     let body: iced::Element<'_, Message> = match app.active_panel {
         PanelTab::Terminal => terminal::view(app).into(),
         PanelTab::Problems => problems_view(&app.problems),
-        PanelTab::Output => empty_state(
-            Icon::FileText,
-            "Output is ready",
-            "Build and task output will appear here.",
-            theme::ACCENT,
-        ),
+        PanelTab::Output => output_view(&app.output),
         PanelTab::DebugConsole => empty_state(
             Icon::Bug,
             "Debug console is idle",
             "Start a debug session to inspect program output.",
-            theme::ACCENT,
-        ),
-        PanelTab::Ports => empty_state(
-            Icon::ArrowLeftRight,
-            "No forwarded ports",
-            "Forwarded workspace ports will be listed here.",
             theme::ACCENT,
         ),
     };
@@ -82,8 +70,8 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         )
         .width(Length::Fill)
         .height(Length::Fixed(8.0))
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
+        .align_x(alignment::Horizontal::Center)
+        .align_y(alignment::Vertical::Center)
         .style(|_theme| iced::widget::container::Style {
             background: Some(Background::Color(PANEL_BG)),
             ..Default::default()
@@ -105,6 +93,33 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
             },
             ..Default::default()
         })
+}
+
+fn output_view(output: &[u8]) -> iced::Element<'_, Message> {
+    if output.is_empty() {
+        return empty_state(
+            Icon::FileText,
+            "Output is ready",
+            "Run a program to see its output here.",
+            theme::ACCENT,
+        );
+    }
+
+    container(
+        scrollable(
+            text(String::from_utf8_lossy(output).into_owned())
+                .size(12)
+                .font(iced::Font::with_name("Source Code Pro"))
+                .wrapping(iced::widget::text::Wrapping::None)
+                .color(TEXT_ACTIVE),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .padding([8, 16])
+    .into()
 }
 
 fn problems_view(problems: &[Diagnostic]) -> iced::Element<'_, Message> {
@@ -151,14 +166,12 @@ fn tab<'a>(label: &'a str, tab: PanelTab, active: PanelTab) -> iced::widget::But
         PanelTab::Output => 88.0,
         PanelTab::DebugConsole => 124.0,
         PanelTab::Terminal => 95.0,
-        PanelTab::Ports => 82.0,
     };
     let icon_name = match tab {
         PanelTab::Problems => Icon::CircleCheck,
         PanelTab::Output => Icon::FileText,
         PanelTab::DebugConsole => Icon::Bug,
         PanelTab::Terminal => Icon::Terminal,
-        PanelTab::Ports => Icon::ArrowLeftRight,
     };
 
     button(

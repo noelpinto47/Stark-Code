@@ -1,10 +1,14 @@
 use iced::{
     Background, Border, Color, Element, Length, Shadow, alignment,
-    widget::{Space, button, column, container, mouse_area, row, scrollable, text, text_input},
+    widget::{
+        Space, button, column, container, mouse_area, opaque, row, scrollable, stack, text,
+        text_input,
+    },
 };
 use std::path::PathBuf;
 
 use crate::{
+    app::state::ExplorerDialogKind,
     app::{message::Message, state::AppState},
     models::file_tree::FileNode,
     theme,
@@ -38,6 +42,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         ),
         SidebarItem::Packages => packages_panel(app),
         SidebarItem::Extensions => extensions_panel(app),
+        SidebarItem::Resources => resources_panel(app),
         SidebarItem::Settings => tool_panel(
             "SETTINGS",
             "Editor preferences",
@@ -47,7 +52,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         ),
     };
 
-    row![
+    let left_body = mouse_area(
         container(left_body)
             .width(Length::Fixed(app.sidebar_width))
             .height(Length::Fill)
@@ -58,6 +63,14 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
                 shadow: Shadow::default(),
                 snap: false,
             }),
+    )
+    .on_move(|position| Message::ExplorerPointerMoved {
+        x: position.x,
+        y: position.y,
+    });
+
+    let base: Element<'_, Message> = row![
+        left_body,
         mouse_area(
             container(
                 container(Space::new())
@@ -70,7 +83,7 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             )
             .width(Length::Fixed(RESIZE_HANDLE_WIDTH))
             .height(Length::Fill)
-            .center_x(Length::Fill)
+            .align_x(alignment::Horizontal::Center)
             .style(|_theme| iced::widget::container::Style {
                 background: Some(Background::Color(PANEL_BG)),
                 ..Default::default()
@@ -81,7 +94,181 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
         .interaction(iced::mouse::Interaction::ResizingHorizontally),
     ]
     .height(Length::Fill)
-    .into()
+    .into();
+
+    if let Some(menu) = &app.explorer_context_menu {
+        let menu_width = 164.0;
+        let x = menu.x.clamp(0.0, (app.sidebar_width - menu_width).max(0.0)) as u16;
+        let y = menu.y.clamp(0.0, (app.window_height - 150.0).max(0.0)) as u16;
+        stack![
+            base,
+            mouse_area(
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            )
+            .on_press(Message::CloseExplorerContextMenu),
+            container(opaque(context_menu(menu)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([y, x])
+        ]
+        .into()
+    } else {
+        base
+    }
+}
+
+fn context_menu(menu: &crate::app::state::ExplorerContextMenu) -> Element<'_, Message> {
+    let actions = if menu.is_folder {
+        column![context_action(
+            "New File...",
+            Message::CreateFileInFolder(menu.path.clone()),
+        )]
+    } else {
+        column![
+            context_action("Open", Message::OpenFile(menu.path.clone())),
+            context_action("Rename...", Message::RenameExplorerFile(menu.path.clone())),
+            context_action("Delete", Message::DeleteExplorerFile(menu.path.clone())),
+        ]
+    };
+
+    container(actions.spacing(2))
+        .width(Length::Fixed(164.0))
+        .padding(4)
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(theme::SURFACE)),
+            border: Border {
+                width: 1.0,
+                radius: 5.0.into(),
+                color: PANEL_BORDER,
+            },
+            shadow: Shadow {
+                color: Color::from_rgba8(0, 0, 0, 0.35),
+                offset: iced::Vector::new(0.0, 3.0),
+                blur_radius: 10.0,
+            },
+            snap: false,
+            text_color: Some(theme::TEXT),
+        })
+        .into()
+}
+
+fn context_action(label: &'static str, message: Message) -> iced::widget::Button<'static, Message> {
+    button(text(label).size(12).color(theme::TEXT))
+        .width(Length::Fill)
+        .on_press(message)
+        .padding([6, 9])
+        .style(|_theme, status| iced::widget::button::Style {
+            background: (status == button::Status::Hovered)
+                .then_some(Background::Color(Color::from_rgb8(48, 48, 52))),
+            text_color: theme::TEXT,
+            border: Border {
+                radius: 3.0.into(),
+                ..Border::default()
+            },
+            shadow: Shadow::default(),
+            snap: false,
+        })
+}
+
+pub fn explorer_dialog(app: &AppState) -> Element<'_, Message> {
+    let Some(dialog) = app.explorer_dialog.as_ref() else {
+        return Space::new().into();
+    };
+
+    let (title, description, submit_label) = match &dialog.kind {
+        ExplorerDialogKind::CreateFile { .. } => (
+            "Create File",
+            "Enter a file name to create in this folder.".to_string(),
+            "Create",
+        ),
+        ExplorerDialogKind::RenameFile { .. } => (
+            "Rename File",
+            "Enter a new name for this file.".to_string(),
+            "Rename",
+        ),
+        ExplorerDialogKind::DeleteFile { path } => (
+            "Delete File",
+            if app
+                .open_tabs
+                .iter()
+                .any(|tab| tab.path.as_ref() == Some(path) && tab.dirty)
+            {
+                format!(
+                    "{} has unsaved changes. Delete anyway?",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                )
+            } else {
+                format!(
+                    "Delete {}? This cannot be undone.",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                )
+            },
+            "Delete",
+        ),
+    };
+
+    let mut content = column![
+        text(title).size(17).color(theme::TEXT),
+        text(description).size(12).color(theme::TEXT_MUTED),
+    ]
+    .spacing(8);
+
+    if !matches!(&dialog.kind, ExplorerDialogKind::DeleteFile { .. }) {
+        content = content.push(
+            text_input("File name", &dialog.input)
+                .on_input(Message::ExplorerDialogInput)
+                .on_submit(Message::ExplorerDialogSubmit)
+                .size(13)
+                .padding([8, 10])
+                .style(|_theme, _status| iced::widget::text_input::Style {
+                    background: Background::Color(theme::BG),
+                    border: Border {
+                        width: 1.0,
+                        radius: 5.0.into(),
+                        color: PANEL_BORDER,
+                    },
+                    icon: theme::TEXT_MUTED,
+                    placeholder: theme::TEXT_MUTED,
+                    value: theme::TEXT,
+                    selection: theme::ACCENT,
+                }),
+        );
+    }
+
+    if let Some(error) = &dialog.error {
+        content = content.push(text(error).size(11).color(Color::from_rgb8(230, 110, 110)));
+    }
+
+    content = content.push(
+        row![
+            Space::new().width(Length::Fill),
+            context_action("Cancel", Message::ExplorerDialogCancel),
+            context_action(submit_label, Message::ExplorerDialogSubmit),
+        ]
+        .spacing(6),
+    );
+
+    container(content)
+        .width(Length::Fixed(360.0))
+        .padding(18)
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(theme::SURFACE)),
+            border: Border {
+                width: 1.0,
+                radius: 8.0.into(),
+                color: PANEL_BORDER,
+            },
+            shadow: Shadow {
+                color: Color::from_rgba8(0, 0, 0, 0.35),
+                offset: iced::Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
+            },
+            snap: false,
+            text_color: Some(theme::TEXT),
+        })
+        .into()
 }
 
 fn packages_panel(app: &AppState) -> Element<'_, Message> {
@@ -90,45 +277,43 @@ fn packages_panel(app: &AppState) -> Element<'_, Message> {
         let selected = app.selected_package.as_deref() == Some(entry.package.id());
         let package_id = entry.package.id().to_string();
         let package_enabled = entry.enabled;
-        package_rows = package_rows.push(
-            row![
-                button(
-                    column![
-                        text(entry.name).size(13).color(theme::TEXT),
-                        text(entry.description).size(11).color(theme::TEXT_MUTED),
-                    ]
-                    .spacing(3),
-                )
-                .width(Length::Fill)
-                .on_press(Message::SelectPackage(package_id.clone()))
-                .padding([8, 9])
-                .style(move |_theme, status| iced::widget::button::Style {
-                    background: Some(Background::Color(if selected {
-                        Color::from_rgb8(48, 48, 52)
-                    } else if status == button::Status::Hovered {
-                        Color::from_rgb8(43, 43, 46)
+        package_rows = package_rows.push(row![
+            button(
+                column![
+                    text(entry.name).size(13).color(theme::TEXT),
+                    text(entry.description).size(11).color(theme::TEXT_MUTED),
+                ]
+                .spacing(3),
+            )
+            .width(Length::Fill)
+            .on_press(Message::SelectPackage(package_id.clone()))
+            .padding([8, 9])
+            .style(move |_theme, status| iced::widget::button::Style {
+                background: Some(Background::Color(if selected {
+                    Color::from_rgb8(48, 48, 52)
+                } else if status == button::Status::Hovered {
+                    Color::from_rgb8(43, 43, 46)
+                } else {
+                    theme::BG
+                })),
+                text_color: theme::TEXT,
+                border: Border {
+                    width: 1.0,
+                    radius: 6.0.into(),
+                    color: if selected {
+                        theme::ACCENT
                     } else {
-                        theme::BG
-                    })),
-                    text_color: theme::TEXT,
-                    border: Border {
-                        width: 1.0,
-                        radius: 6.0.into(),
-                        color: if selected {
-                            theme::ACCENT
-                        } else {
-                            Color::from_rgb8(48, 48, 52)
-                        },
+                        Color::from_rgb8(48, 48, 52)
                     },
-                    shadow: Shadow::default(),
-                    snap: false,
-                }),
-                action_button(
-                    if package_enabled { "Disable" } else { "Enable" },
-                    Message::TogglePackage(package_id),
-                ),
-            ],
-        );
+                },
+                shadow: Shadow::default(),
+                snap: false,
+            }),
+            action_button(
+                if package_enabled { "Disable" } else { "Enable" },
+                Message::TogglePackage(package_id),
+            ),
+        ]);
     }
 
     let details: Element<'_, Message> = app
@@ -211,7 +396,9 @@ fn extensions_panel(app: &AppState) -> Element<'_, Message> {
                 };
                 let mut content = column![
                     text(&extension.name).size(13).color(color),
-                    text(&extension.description).size(11).color(theme::TEXT_MUTED),
+                    text(&extension.description)
+                        .size(11)
+                        .color(theme::TEXT_MUTED),
                 ]
                 .spacing(3);
                 if let Some(reason) = unavailable {
@@ -243,6 +430,138 @@ fn extensions_panel(app: &AppState) -> Element<'_, Message> {
             .padding([12, PANEL_HORIZONTAL_PADDING]),
     ]
     .into()
+}
+
+fn resources_panel(app: &AppState) -> Element<'_, Message> {
+    let total_cpu = app
+        .resource_processes
+        .iter()
+        .map(|process| process.cpu_percent)
+        .sum::<f32>();
+    let total_memory = app
+        .resource_processes
+        .iter()
+        .map(|process| process.memory_bytes)
+        .sum::<u64>();
+    let metrics = row![
+        resource_metric("CPU", format!("{total_cpu:.1}%")),
+        resource_metric("MEMORY", format_memory(total_memory)),
+    ]
+    .spacing(8);
+
+    let body: Element<'_, Message> = if app.resource_processes.is_empty() {
+        column![
+            text("Collecting process data...")
+                .size(12)
+                .color(theme::TEXT_MUTED),
+            text("Only Stark Code and its child processes are shown.")
+                .size(10)
+                .color(theme::TEXT_MUTED),
+        ]
+        .spacing(6)
+        .into()
+    } else {
+        let rows = app.resource_processes.iter().map(|process| {
+            row![
+                column![
+                    text(&process.name).size(11).color(theme::TEXT),
+                    text(format!("PID {}", process.pid))
+                        .size(9)
+                        .color(theme::TEXT_MUTED),
+                ]
+                .width(Length::Fill)
+                .spacing(2),
+                text(format!("{:.1}%", process.cpu_percent))
+                    .size(10)
+                    .color(theme::TEXT)
+                    .width(Length::Fixed(42.0)),
+                text(format_memory(process.memory_bytes))
+                    .size(10)
+                    .color(theme::TEXT)
+                    .width(Length::Fixed(54.0)),
+            ]
+            .spacing(4)
+            .align_y(alignment::Vertical::Center)
+            .into()
+        });
+        column![
+            row![
+                text("PROCESS")
+                    .size(9)
+                    .color(theme::TEXT_MUTED)
+                    .width(Length::Fill),
+                text("CPU")
+                    .size(9)
+                    .color(theme::TEXT_MUTED)
+                    .width(Length::Fixed(42.0)),
+                text("MEM")
+                    .size(9)
+                    .color(theme::TEXT_MUTED)
+                    .width(Length::Fixed(54.0)),
+            ]
+            .spacing(4),
+            scrollable(column(rows).spacing(8)).height(Length::Fill),
+        ]
+        .spacing(10)
+        .into()
+    };
+
+    column![
+        section_heading("RESOURCES"),
+        container(
+            column![
+                text("Stark Code process tree").size(12).color(theme::TEXT),
+                text("Live CPU and memory usage for the app and its child processes.")
+                    .size(10)
+                    .color(theme::TEXT_MUTED),
+                metrics,
+                body,
+            ]
+            .spacing(12),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding([12, PANEL_HORIZONTAL_PADDING]),
+    ]
+    .into()
+}
+
+fn resource_metric(
+    label: &'static str,
+    value: String,
+) -> iced::widget::Container<'static, Message> {
+    container(
+        column![
+            text(label).size(9).color(theme::TEXT_MUTED),
+            text(value).size(14).color(theme::TEXT),
+        ]
+        .spacing(3),
+    )
+    .width(Length::Fill)
+    .padding([8, 9])
+    .style(|_theme| iced::widget::container::Style {
+        background: Some(Background::Color(theme::BG)),
+        border: Border {
+            width: 1.0,
+            radius: 5.0.into(),
+            color: Color::from_rgb8(48, 48, 52),
+        },
+        ..Default::default()
+    })
+}
+
+fn format_memory(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    let bytes = bytes as f64;
+    if bytes >= GIB {
+        format!("{:.1} GiB", bytes / GIB)
+    } else if bytes >= MIB {
+        format!("{:.0} MiB", bytes / MIB)
+    } else {
+        format!("{:.0} KiB", bytes / KIB)
+    }
 }
 
 fn search_panel(app: &AppState) -> Element<'_, Message> {
@@ -448,6 +767,7 @@ mod tests {
     fn file_search_matches_nested_names_without_case_sensitivity() {
         let nodes = vec![FileNode::Folder {
             name: "src".to_string(),
+            path: PathBuf::from("src"),
             expanded: false,
             children: vec![
                 FileNode::File {

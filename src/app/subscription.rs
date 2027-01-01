@@ -1,17 +1,91 @@
 use crate::app::message::{Message, PtyHandle, WriterHandle};
+use crate::app::state::ProcessUsage;
 use crate::packages::CompilationOutput;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, StreamExt};
 use iced::{Subscription, stream};
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use sysinfo::{Pid, ProcessesToUpdate, System};
 use tokio::io::AsyncReadExt;
 
 pub fn terminal_subscription(workspace_root: Option<PathBuf>) -> Subscription<Message> {
     Subscription::run_with(workspace_root, pty_stream)
+}
+
+pub fn resource_usage_subscription() -> Subscription<Message> {
+    Subscription::run(resource_usage_stream)
+}
+
+fn resource_usage_stream() -> iced::futures::stream::BoxStream<'static, Message> {
+    stream::channel(10, |mut sender: Sender<Message>| async move {
+        let mut system = System::new();
+        let mut interval = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            interval.tick().await;
+            system.refresh_processes(ProcessesToUpdate::All, true);
+            if sender
+                .send(Message::ResourceUsageUpdated(application_processes(
+                    &system,
+                )))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .boxed()
+}
+
+fn application_processes(system: &System) -> Vec<ProcessUsage> {
+    let Ok(root_pid) = sysinfo::get_current_pid() else {
+        return Vec::new();
+    };
+
+    let mut children_by_parent: HashMap<Pid, Vec<Pid>> = HashMap::new();
+    for (pid, process) in system.processes() {
+        if let Some(parent) = process.parent() {
+            children_by_parent.entry(parent).or_default().push(*pid);
+        }
+    }
+
+    let mut pending = VecDeque::from([root_pid]);
+    let mut process_ids = HashSet::from([root_pid]);
+    while let Some(parent) = pending.pop_front() {
+        if let Some(children) = children_by_parent.get(&parent) {
+            for child in children {
+                if process_ids.insert(*child) {
+                    pending.push_back(*child);
+                }
+            }
+        }
+    }
+
+    let mut processes = process_ids
+        .into_iter()
+        .filter_map(|pid| {
+            let process = system.process(pid)?;
+            Some(ProcessUsage {
+                pid: pid.as_u32(),
+                name: process.name().to_string_lossy().into_owned(),
+                cpu_percent: process.cpu_usage(),
+                memory_bytes: process.memory(),
+            })
+        })
+        .collect::<Vec<_>>();
+    processes.sort_by(|left, right| {
+        right
+            .cpu_percent
+            .total_cmp(&left.cpu_percent)
+            .then_with(|| right.memory_bytes.cmp(&left.memory_bytes))
+    });
+    processes
 }
 
 pub fn sidebar_resize_subscription() -> Subscription<Message> {
@@ -49,12 +123,10 @@ fn window_resize_event(
 ) -> Option<Message> {
     match event {
         iced::Event::Window(iced::window::Event::Opened { size, .. })
-        | iced::Event::Window(iced::window::Event::Resized(size)) => {
-            Some(Message::WindowResized {
-                width: size.width,
-                height: size.height,
-            })
-        }
+        | iced::Event::Window(iced::window::Event::Resized(size)) => Some(Message::WindowResized {
+            width: size.width,
+            height: size.height,
+        }),
         _ => None,
     }
 }
@@ -110,9 +182,7 @@ fn pty_stream(
             match result {
                 Ok(Ok((0, _))) | Err(_) => break,
                 Ok(Ok((n, buf))) => {
-                    let _ = sender
-                        .send(Message::TerminalBytes(buf[..n].to_vec()))
-                        .await;
+                    let _ = sender.send(Message::TerminalBytes(buf[..n].to_vec())).await;
                 }
                 Ok(Err(_)) => break,
             }
@@ -175,7 +245,7 @@ pub fn java_process_stream(
                         Ok(0) => stdout_done = true,
                         Ok(count) => {
                             let _ = sender
-                                .send(Message::TerminalBytes(stdout_buffer[..count].to_vec()))
+                                .send(Message::OutputBytes(stdout_buffer[..count].to_vec()))
                                 .await;
                         }
                         Err(error) => {
@@ -189,7 +259,7 @@ pub fn java_process_stream(
                         Ok(0) => stderr_done = true,
                         Ok(count) => {
                             let _ = sender
-                                .send(Message::TerminalBytes(stderr_buffer[..count].to_vec()))
+                                .send(Message::OutputBytes(stderr_buffer[..count].to_vec()))
                                 .await;
                         }
                         Err(error) => {
@@ -208,9 +278,7 @@ pub fn java_process_stream(
             .map_err(|error| error.to_string())
             .and_then(|code| read_error.map_or(Ok(code), Err));
         drop(compilation);
-        let _ = sender
-            .send(Message::JavaProcessFinished(result))
-            .await;
+        let _ = sender.send(Message::JavaProcessFinished(result)).await;
     })
     .boxed()
 }
@@ -225,18 +293,19 @@ fn shell_command(shell: String, workspace_root: Option<&Path>) -> CommandBuilder
 
 #[cfg(test)]
 mod tests {
-    use super::{java_process_stream, pty_stream, shell_command};
+    use super::{application_processes, java_process_stream, pty_stream, shell_command};
     use crate::app::message::Message;
     use crate::app::state::AppState;
     use crate::app::update::update;
     use crate::packages::{JavaPackage, Package, compile_sources_with_java};
     use iced::futures::StreamExt;
+    use portable_pty::{NativePtySystem, PtySize, PtySystem};
     use std::fs;
     use std::io::{Read, Write};
     use std::path::Path;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
-    use portable_pty::{NativePtySystem, PtySize, PtySystem};
+    use sysinfo::{ProcessesToUpdate, System};
 
     #[test]
     fn terminal_command_uses_workspace_root_when_available() {
@@ -246,6 +315,20 @@ mod tests {
         assert_eq!(
             command.get_cwd().map(|cwd| Path::new(cwd)),
             Some(workspace_root)
+        );
+    }
+
+    #[test]
+    fn resource_snapshot_includes_the_running_application_process() {
+        let mut system = System::new();
+        system.refresh_processes(ProcessesToUpdate::All, true);
+
+        let processes = application_processes(&system);
+
+        assert!(
+            processes
+                .iter()
+                .any(|process| process.pid == std::process::id())
         );
     }
 
@@ -268,7 +351,9 @@ mod tests {
         let mut writer = pair.master.take_writer().expect("take PTY writer");
         let mut reader = pair.master.try_clone_reader().expect("clone PTY reader");
 
-        writer.write_all(b"tty\nexit\n").expect("write shell commands");
+        writer
+            .write_all(b"tty\nexit\n")
+            .expect("write shell commands");
         let mut output = Vec::new();
         let mut buffer = [0; 1024];
         loop {
@@ -306,7 +391,7 @@ mod tests {
         let started_at = Instant::now();
         let first = output.next().await.expect("first process output");
         assert!(
-            matches!(first, Message::TerminalBytes(ref bytes) if String::from_utf8_lossy(bytes).contains("first")),
+            matches!(first, Message::OutputBytes(ref bytes) if String::from_utf8_lossy(bytes).contains("first")),
             "{first:?}"
         );
         assert!(started_at.elapsed() < Duration::from_millis(1300));
@@ -315,7 +400,7 @@ mod tests {
         let _ = update(&mut app, first);
         let remaining = output.collect::<Vec<_>>().await;
         assert!(remaining.iter().any(
-            |message| matches!(message, Message::TerminalBytes(bytes) if String::from_utf8_lossy(bytes).contains("second"))
+            |message| matches!(message, Message::OutputBytes(bytes) if String::from_utf8_lossy(bytes).contains("second"))
         ));
         assert!(matches!(
             remaining.last(),
@@ -325,9 +410,10 @@ mod tests {
             let _ = update(&mut app, message);
         }
         let contents = app.terminal_parser.screen().contents();
-        assert!(contents.contains("first"));
-        assert!(contents.contains("second"));
-        assert!(contents.contains("Process exited with code 0"));
+        assert!(String::from_utf8_lossy(&app.output).contains("first"));
+        assert!(String::from_utf8_lossy(&app.output).contains("second"));
+        assert!(String::from_utf8_lossy(&app.output).contains("Process exited with code 0"));
+        assert!(contents.trim().is_empty());
     }
 
     #[tokio::test]
@@ -411,15 +497,18 @@ mod tests {
         );
         let _ = update(&mut app, started);
 
-        let pty = app
-            .terminal_pty
-            .as_ref()
-            .expect("PTY is available")
-            .clone();
-        let initial_size = pty.lock().expect("lock PTY").get_size().expect("get PTY size");
+        let pty = app.terminal_pty.as_ref().expect("PTY is available").clone();
+        let initial_size = pty
+            .lock()
+            .expect("lock PTY")
+            .get_size()
+            .expect("get PTY size");
         assert_eq!(initial_size.rows, app.terminal_rows);
         assert_eq!(initial_size.cols, app.terminal_cols);
-        assert_eq!(app.terminal_parser.screen().size(), (app.terminal_rows, app.terminal_cols));
+        assert_eq!(
+            app.terminal_parser.screen().size(),
+            (app.terminal_rows, app.terminal_cols)
+        );
 
         let _ = update(&mut app, Message::PanelResizeStarted);
         let _ = update(
@@ -430,15 +519,17 @@ mod tests {
             &mut app,
             Message::LayoutResizePointerMoved { x: 0.0, y: -1000.0 },
         );
-        let after_height_resize = pty.lock().expect("lock PTY").get_size().expect("get PTY size");
+        let after_height_resize = pty
+            .lock()
+            .expect("lock PTY")
+            .get_size()
+            .expect("get PTY size");
         assert!(after_height_resize.rows > initial_size.rows);
         assert_eq!(after_height_resize.rows, app.terminal_rows);
         assert_eq!(app.terminal_parser.screen().size().0, app.terminal_rows);
 
         let long_line = "0123456789".repeat(20);
-        let command = format!(
-            "while :; do printf 'WRAP-OUTPUT {long_line}\\n'; sleep 0.1; done\n"
-        );
+        let command = format!("while :; do printf 'WRAP-OUTPUT {long_line}\\n'; sleep 0.1; done\n");
         app.terminal_writer
             .as_ref()
             .expect("PTY writer is available")
@@ -478,7 +569,11 @@ mod tests {
                 height: current_height,
             },
         );
-        let after_window_resize = pty.lock().expect("lock PTY").get_size().expect("get PTY size");
+        let after_window_resize = pty
+            .lock()
+            .expect("lock PTY")
+            .get_size()
+            .expect("get PTY size");
         assert!(after_window_resize.cols < old_columns);
         assert_eq!(after_window_resize.cols, app.terminal_cols);
         assert_eq!(app.terminal_parser.screen().size().1, app.terminal_cols);
@@ -499,7 +594,11 @@ mod tests {
             &mut app,
             Message::LayoutResizePointerMoved { x: 600.0, y: 0.0 },
         );
-        let after_width_resize = pty.lock().expect("lock PTY").get_size().expect("get PTY size");
+        let after_width_resize = pty
+            .lock()
+            .expect("lock PTY")
+            .get_size()
+            .expect("get PTY size");
         assert!(after_width_resize.cols < after_height_resize.cols);
         assert_eq!(after_width_resize.cols, app.terminal_cols);
         assert_eq!(app.terminal_parser.screen().size().1, app.terminal_cols);

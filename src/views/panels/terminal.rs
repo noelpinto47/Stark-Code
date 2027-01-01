@@ -42,15 +42,15 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
             .spacing(6)
             .align_y(alignment::Vertical::Center),
         )
-            .padding([3, 8])
-            .style(|_theme| iced::widget::container::Style {
-                background: Some(Background::Color(Color::from_rgb8(43, 43, 46))),
-                border: Border {
-                    radius: 4.0.into(),
-                    ..Border::default()
-                },
-                ..Default::default()
-            }),
+        .padding([3, 8])
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(Color::from_rgb8(43, 43, 46))),
+            border: Border {
+                radius: 4.0.into(),
+                ..Border::default()
+            },
+            ..Default::default()
+        }),
         row![
             icons::icon(Icon::CircleDot, status_color, 12.0),
             text(status_label).size(10).color(status_color),

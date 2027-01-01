@@ -1,5 +1,4 @@
 pub mod message;
-mod persistence;
 pub mod state;
 pub mod subscription;
 pub mod update;
@@ -33,6 +32,11 @@ pub fn run() -> iced::Result {
                 subscription::terminal_subscription(state.workspace_root.clone()),
                 subscription::window_resize_subscription(),
             ];
+            if state.sidebar_open
+                && state.selected_sidebar == crate::widgets::sidebar::SidebarItem::Resources
+            {
+                subscriptions.push(subscription::resource_usage_subscription());
+            }
             if state.sidebar_resizing || state.panel_resizing {
                 subscriptions.push(subscription::sidebar_resize_subscription());
             }

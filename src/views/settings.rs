@@ -264,11 +264,7 @@ fn nav_item(
     let active = section == selected;
     button(
         row![
-            icons::icon(
-                icon_name,
-                if active { theme::ACCENT } else { MUTED },
-                16.0
-            ),
+            icons::icon(icon_name, if active { theme::ACCENT } else { MUTED }, 16.0),
             text(label)
                 .size(13)
                 .color(if active { TEXT } else { MUTED }),
