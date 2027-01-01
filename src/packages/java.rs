@@ -407,8 +407,11 @@ fn collect_undeclared_methods(
     known_methods: &BTreeSet<String>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let has_local_receiver = node
+        .child_by_field_name("object")
+        .is_none_or(|object| object.utf8_text(source).is_ok_and(|text| text == "this"));
     if node.kind() == "method_invocation"
-        && node.child_by_field_name("object").is_none()
+        && has_local_receiver
         && let Some(name) = node.child_by_field_name("name")
         && let Ok(name_text) = name.utf8_text(source)
         && !known_methods.contains(name_text)
@@ -886,6 +889,30 @@ mod tests {
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].severity, "ERROR");
         assert_eq!(diagnostics[0].message, "Incomplete or invalid Java syntax");
+    }
+
+    #[test]
+    fn live_diagnostics_report_undeclared_unqualified_methods() {
+        let package = JavaPackage::default();
+        let source = "class Main { void run() { helper(); missingMethod(); this.alsoMissing(); toString(); } void helper() {} }";
+        let diagnostics = package.diagnostics(source, "Main.java");
+
+        assert_eq!(diagnostics.len(), 2);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.severity == "ERROR")
+        );
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.message == "Method 'missingMethod' is not declared"
+            })
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.message == "Method 'alsoMissing' is not declared" })
+        );
     }
 
     #[test]

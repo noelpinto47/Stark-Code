@@ -1676,7 +1676,7 @@ mod tests {
     fn editor_updates_live_java_diagnostics_after_text_changes() {
         let mut app = AppState::default();
         let path = PathBuf::from("Main.java");
-        let source = "class Main { void run() { int unused = 1; System.out.println(missing); } }";
+        let source = "class Main { void run() { int unused = 1; System.out.println(missing); missingMethod(); } }";
         let mut tab = OpenTab::new(path.clone());
         tab.set_content(source.to_string());
         app.open_tabs.push(tab);
@@ -1695,12 +1695,15 @@ mod tests {
             Message::EditorEdit(Action::Edit(Edit::Insert(' '))),
         );
 
-        assert_eq!(app.problems.len(), 2);
+        assert_eq!(app.problems.len(), 3);
         assert!(app.problems.iter().any(|diagnostic| {
             diagnostic.severity == "WARNING" && diagnostic.message.contains("unused")
         }));
         assert!(app.problems.iter().any(|diagnostic| {
             diagnostic.severity == "ERROR" && diagnostic.message.contains("missing")
+        }));
+        assert!(app.problems.iter().any(|diagnostic| {
+            diagnostic.severity == "ERROR" && diagnostic.message.contains("missingMethod")
         }));
     }
 
