@@ -19,11 +19,13 @@ pub fn run() -> iced::Result {
     };
 
     #[cfg(target_os = "macos")]
-    {
-        window_settings.platform_specific.title_hidden = true;
-        window_settings.platform_specific.titlebar_transparent = true;
-        window_settings.platform_specific.fullsize_content_view = true;
-    }
+    let window_settings = {
+        let mut settings = window_settings;
+        settings.platform_specific.title_hidden = true;
+        settings.platform_specific.titlebar_transparent = true;
+        settings.platform_specific.fullsize_content_view = true;
+        settings
+    };
 
     iced::application(state::AppState::default, update::update, view::view)
         .title("Stark Code")
