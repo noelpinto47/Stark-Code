@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Length, Shadow, alignment,
-    widget::{Space, button, container, mouse_area, row, scrollable, text},
+    widget::{Space, button, container, mouse_area, row, scrollable, text, tooltip},
 };
 
 use crate::{
@@ -51,7 +51,7 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
 
     let body: iced::Element<'_, Message> = match app.active_panel {
         PanelTab::Terminal => terminal::view(app).into(),
-        PanelTab::Problems => problems_view(&app.problems),
+        PanelTab::Problems => problems_view(app),
         PanelTab::Output => output_view(&app.output),
         PanelTab::DebugConsole => empty_state(
             Icon::Bug,
@@ -125,7 +125,8 @@ fn output_view(output: &[u8]) -> iced::Element<'_, Message> {
     .into()
 }
 
-fn problems_view(problems: &[Diagnostic]) -> iced::Element<'_, Message> {
+fn problems_view(app: &AppState) -> iced::Element<'_, Message> {
+    let problems = &app.problems;
     let errors = problems
         .iter()
         .filter(|diagnostic| diagnostic.severity == "ERROR")
@@ -161,9 +162,17 @@ fn problems_view(problems: &[Diagnostic]) -> iced::Element<'_, Message> {
         iced::widget::Column::new()
             .spacing(7)
             .padding([8, 16])
+            .width(Length::Fill)
             .push(summary),
         |rows, diagnostic| {
             let (phase_color, phase_background) = phase_style(diagnostic.phase);
+            let path = std::path::PathBuf::from(&diagnostic.file);
+            let relative_path = diagnostic_path_label(&path, app.workspace_root.as_deref());
+            let full_path = diagnostic.file.clone();
+            let location = format!(
+                "{}:{}:{}",
+                relative_path, diagnostic.line, diagnostic.column
+            );
             rows.push(
                 row![
                     container(
@@ -180,23 +189,46 @@ fn problems_view(problems: &[Diagnostic]) -> iced::Element<'_, Message> {
                         },
                         ..Default::default()
                     }),
-                    text(format!(
-                        "{}:{}:{}  {}  {}",
-                        diagnostic.file,
-                        diagnostic.line,
-                        diagnostic.column,
-                        diagnostic.severity,
-                        diagnostic.message
-                    ))
-                    .size(11)
-                    .color(if diagnostic.severity == "ERROR" {
-                        Color::from_rgb8(230, 105, 105)
-                    } else {
-                        TEXT_MUTED
-                    }),
+                    tooltip(
+                        button(text(location).size(11).color(theme::ACCENT))
+                            .on_press(Message::JumpToLocation {
+                                path,
+                                line: diagnostic.line.max(1) as usize,
+                                column: diagnostic.column.max(1) as usize,
+                            })
+                            .padding(0)
+                            .style(|_theme, status| iced::widget::button::Style {
+                                background: (status == iced::widget::button::Status::Hovered)
+                                    .then_some(Background::Color(Color::from_rgb8(48, 48, 54))),
+                                text_color: theme::ACCENT,
+                                border: Border::default(),
+                                shadow: Shadow::default(),
+                                snap: false,
+                            }),
+                        container(text(full_path).size(10).color(TEXT_ACTIVE))
+                            .padding(6)
+                            .style(|_theme| iced::widget::container::Style {
+                                background: Some(Background::Color(PANEL_BG)),
+                                border: Border {
+                                    width: 1.0,
+                                    radius: 3.0.into(),
+                                    color: PANEL_BORDER,
+                                },
+                                ..Default::default()
+                            }),
+                        tooltip::Position::Top,
+                    ),
+                    text(format!("{}  {}", diagnostic.severity, diagnostic.message))
+                        .size(11)
+                        .color(if diagnostic.severity == "ERROR" {
+                            Color::from_rgb8(230, 105, 105)
+                        } else {
+                            TEXT_MUTED
+                        }),
                 ]
                 .spacing(8)
-                .align_y(alignment::Vertical::Center),
+                .align_y(alignment::Vertical::Center)
+                .width(Length::Fill),
             )
         },
     );
@@ -237,6 +269,17 @@ fn phase_style(phase: DiagnosticPhase) -> (Color, Color) {
             Color::from_rgb8(51, 40, 62),
         ),
     }
+}
+
+fn diagnostic_path_label(
+    path: &std::path::Path,
+    workspace_root: Option<&std::path::Path>,
+) -> String {
+    workspace_root
+        .and_then(|root| path.strip_prefix(root).ok())
+        .unwrap_or(path)
+        .display()
+        .to_string()
 }
 
 fn tab<'a>(label: &'a str, tab: PanelTab, active: PanelTab) -> iced::widget::Button<'a, Message> {
@@ -376,8 +419,9 @@ fn empty_state<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ordered_problems, phase_label};
+    use super::{diagnostic_path_label, ordered_problems, phase_label};
     use crate::packages::{Diagnostic, DiagnosticPhase};
+    use std::path::Path;
 
     #[test]
     fn problems_order_errors_before_warnings_and_expose_their_phase_labels() {
@@ -385,6 +429,8 @@ mod tests {
             file: "Main.java".to_string(),
             line: 3,
             column: 5,
+            end_line: 3,
+            end_column: 10,
             severity: "WARNING".to_string(),
             phase: DiagnosticPhase::Compile,
             message: "Unused variable".to_string(),
@@ -393,6 +439,8 @@ mod tests {
             file: "Main.java".to_string(),
             line: 1,
             column: 12,
+            end_line: 1,
+            end_column: 20,
             severity: "ERROR".to_string(),
             phase: DiagnosticPhase::Syntax,
             message: "Invalid syntax".to_string(),
@@ -405,5 +453,21 @@ mod tests {
         assert_eq!(phase_label(ordered[0].phase), "Syntax");
         assert_eq!(ordered[1].severity, "WARNING");
         assert_eq!(phase_label(ordered[1].phase), "Compile");
+    }
+
+    #[test]
+    fn problem_paths_are_workspace_relative_when_they_are_under_the_root() {
+        let root = Path::new("/Users/example/DSA");
+        assert_eq!(
+            diagnostic_path_label(
+                Path::new("/Users/example/DSA/CommonProblems/PaschalTriangle.java"),
+                Some(root)
+            ),
+            "CommonProblems/PaschalTriangle.java"
+        );
+        assert_eq!(
+            diagnostic_path_label(Path::new("/outside/Other.java"), Some(root)),
+            "/outside/Other.java"
+        );
     }
 }

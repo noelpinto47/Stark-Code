@@ -120,6 +120,10 @@ pub struct Diagnostic {
     pub file: String,
     pub line: i64,
     pub column: i64,
+    #[serde(rename = "endLine")]
+    pub end_line: i64,
+    #[serde(rename = "endColumn")]
+    pub end_column: i64,
     pub severity: String,
     #[serde(skip)]
     pub phase: DiagnosticPhase,
@@ -600,10 +604,13 @@ fn diagnostic_at(
     message: String,
 ) -> Diagnostic {
     let position = node.start_position();
+    let end_position = node.end_position();
     Diagnostic {
         file: file.to_string(),
         line: position.row as i64 + 1,
         column: position.column as i64 + 1,
+        end_line: end_position.row as i64 + 1,
+        end_column: end_position.column as i64 + 1,
         severity: severity.to_string(),
         phase,
         message,

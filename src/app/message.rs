@@ -11,6 +11,10 @@ use std::sync::{Arc, Mutex};
 pub enum Message {
     Sidebar(SidebarMessage),
     EditorEdit(text_editor::Action),
+    EditorViewportScrolled {
+        offset_y: f32,
+        viewport_height: f32,
+    },
     EditorIndent,
     EditorNewline,
     EditorUndo,
@@ -57,9 +61,10 @@ pub enum Message {
     RefreshExplorer,
     SearchQueryChanged(String),
     OpenFile(PathBuf),
-    OpenStackFrame {
+    JumpToLocation {
         path: PathBuf,
         line: usize,
+        column: usize,
     },
     SwitchTab(usize),
     CloseTab(usize),

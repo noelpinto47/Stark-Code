@@ -21,14 +21,56 @@ public class Helper {
         task.call();
 
         for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
+            long startPosition = d.getStartPosition();
+            long endPosition = d.getEndPosition();
+            String source = d.getSource() == null
+                ? ""
+                : d.getSource().getCharContent(true).toString();
+            long line = d.getLineNumber();
+            long column = d.getColumnNumber();
+            if (startPosition >= 0 && d.getSource() != null) {
+                long[] start = lineAndColumn(source, startPosition);
+                line = start[0];
+                column = start[1];
+            }
+            long endLine = line;
+            long endColumn = column + 1;
+            if (endPosition != Diagnostic.NOPOS && endPosition >= 0 && d.getSource() != null) {
+                long[] end = lineAndColumn(source, endPosition);
+                endLine = end[0];
+                endColumn = end[1];
+            }
             System.out.printf(
-                "{\"file\":\"%s\",\"line\":%d,\"column\":%d,\"severity\":\"%s\",\"message\":%s}%n",
+                "{\"file\":\"%s\",\"line\":%d,\"column\":%d,\"endLine\":%d,\"endColumn\":%d,\"severity\":\"%s\",\"message\":%s}%n",
                 d.getSource() == null ? "" : d.getSource().getName(),
-                d.getLineNumber(), d.getColumnNumber(), d.getKind(),
+                line, column, endLine, endColumn, d.getKind(),
                 jsonString(d.getMessage(null)));
         }
         fm.close();
     }
+
+    static long[] lineAndColumn(String source, long offset) {
+        int end = (int) Math.max(0, Math.min(offset, source.length()));
+        long line = 1;
+        long column = 1;
+        for (int index = 0; index < end; index++) {
+            char character = source.charAt(index);
+            if (character == '\r') {
+                if (index + 1 < end && source.charAt(index + 1) == '\n') {
+                    index++;
+                }
+                line++;
+                column = 1;
+            } else if (character == '\n') {
+                line++;
+                column = 1;
+            } else {
+                column++;
+            }
+        }
+        return new long[] { line, column };
+    }
+
     static String jsonString(String s) {
         StringBuilder json = new StringBuilder("\"");
         for (int i = 0; i < s.length(); i++) {

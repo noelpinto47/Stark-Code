@@ -568,7 +568,7 @@ mod tests {
             .await
             .expect("PTY startup timed out")
             .expect("PTY stream ended before startup");
-        let Message::TerminalStarted(_, writer) = started else {
+        let Message::TerminalStarted(_, writer, _) = started else {
             panic!("expected PTY startup message, got {started:?}");
         };
         writer

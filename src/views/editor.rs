@@ -10,7 +10,7 @@ use iced_highlighter::Highlighter;
 use crate::{
     app::message::Message,
     app::state::AppState,
-    packages::CompletionKind,
+    packages::{CompletionKind, Diagnostic},
     theme,
     views::{panels::main_panel, settings},
     widgets::icons::{self, Icon},
@@ -152,12 +152,14 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         })
         .collect::<Vec<_>>();
 
-    let tab_strip = row![scrollable(row(tabs).spacing(1).height(Length::Fill))
-        .direction(iced::widget::scrollable::Direction::Horizontal(
-            iced::widget::scrollable::Scrollbar::hidden(),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill),]
+    let tab_strip = row![
+        scrollable(row(tabs).spacing(1).height(Length::Fill))
+            .direction(iced::widget::scrollable::Direction::Horizontal(
+                iced::widget::scrollable::Scrollbar::hidden(),
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    ]
     .align_y(alignment::Vertical::Center)
     .padding([0, 10]);
 
@@ -175,52 +177,70 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         });
 
     let breadcrumbs = breadcrumbs(app);
-    let editor_area: Element<'_, Message> = if app.open_tabs.is_empty() && app.workspace_root.is_some() {
-        Space::new().width(Length::Fill).height(Length::Fill).into()
-    } else if app.open_tabs.is_empty() {
-        welcome_editor(false)
-    } else {
-        stack![
-            row![
-                line_number_gutter(app),
-                text_editor(&app.editor)
-                    .id("source-editor")
-                    .placeholder("Start typing...")
-                    .key_binding(move |key_press| {
-                        editor_key_binding(
-                            key_press,
-                            app.active_tab_index,
-                            !app.completion_suggestions.is_empty(),
-                        )
-                    })
-                    .on_action(Message::EditorEdit)
-                    .font(iced::Font::with_name("Source Code Pro"))
-                    .size(app.editor_font_size as f32)
-                    .line_height(1.3)
-                    .wrapping(if app.editor_word_wrap {
-                        iced::widget::text::Wrapping::Word
-                    } else {
-                        iced::widget::text::Wrapping::None
-                    })
-                    .height(Length::Fill)
-                    .highlight_with::<Highlighter>(
-                        app.highlight_settings.clone(),
-                        |highlight, _theme| highlight.to_format(),
-                    )
-                    .style(|_theme, _status| iced::widget::text_editor::Style {
-                        background: Background::Color(EDITOR_BG),
-                        border: Border::default(),
-                        placeholder: TEXT_MUTED,
-                        value: TEXT_PRIMARY,
-                        selection: theme::ACCENT,
-                    }),
+    let editor_area: Element<'_, Message> =
+        if app.open_tabs.is_empty() && app.workspace_root.is_some() {
+            Space::new().width(Length::Fill).height(Length::Fill).into()
+        } else if app.open_tabs.is_empty() {
+            welcome_editor(false)
+        } else {
+            stack![
+                scrollable(
+                    stack![
+                        row![
+                            line_number_gutter(app),
+                            text_editor(&app.editor)
+                                .id("source-editor")
+                                .placeholder("Start typing...")
+                                .key_binding(move |key_press| {
+                                    editor_key_binding(
+                                        key_press,
+                                        app.active_tab_index,
+                                        !app.completion_suggestions.is_empty(),
+                                    )
+                                })
+                                .on_action(Message::EditorEdit)
+                                .font(iced::Font::with_name("Source Code Pro"))
+                                .size(app.editor_font_size as f32)
+                                .line_height(1.3)
+                                .wrapping(if app.editor_word_wrap {
+                                    iced::widget::text::Wrapping::Word
+                                } else {
+                                    iced::widget::text::Wrapping::None
+                                })
+                                .height(Length::Shrink)
+                                .highlight_with::<Highlighter>(
+                                    app.highlight_settings.clone(),
+                                    |highlight, _theme| highlight.to_format(),
+                                )
+                                .style(|_theme, _status| iced::widget::text_editor::Style {
+                                    background: Background::Color(EDITOR_BG),
+                                    border: Border::default(),
+                                    placeholder: TEXT_MUTED,
+                                    value: TEXT_PRIMARY,
+                                    selection: theme::ACCENT,
+                                }),
+                        ]
+                        .height(Length::Shrink),
+                        diagnostic_underlines(app),
+                    ]
+                    .width(Length::Fill)
+                    .height(Length::Shrink),
+                )
+                .id(iced::widget::Id::new("source-editor-scroll"))
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::hidden(),
+                ))
+                .on_scroll(|viewport| Message::EditorViewportScrolled {
+                    offset_y: viewport.absolute_offset().y,
+                    viewport_height: viewport.bounds().height,
+                })
+                .width(Length::Fill)
+                .height(Length::Fill),
+                completion_suggestions(app),
             ]
-            .height(Length::Fill),
-            completion_suggestions(app),
-        ]
-        .height(Length::Fill)
-        .into()
-    };
+            .height(Length::Fill)
+            .into()
+        };
 
     let editor = container(editor_area)
         .width(Length::Fill)
@@ -270,22 +290,33 @@ fn line_number_gutter(app: &AppState) -> Element<'_, Message> {
         .enumerate()
         .map(|(index, line)| {
             let line_number = index + 1;
-            let severity = app
-                .problems
-                .iter()
-                .filter(|diagnostic| diagnostic.line == line_number as i64)
+            let severity = diagnostics_for_line(app, line_number)
+                .into_iter()
                 .map(|diagnostic| diagnostic.severity.as_str())
-                .next();
-            let color = match severity {
-                Some("ERROR") => Color::from_rgb8(230, 105, 105),
-                Some("WARNING") => Color::from_rgb8(226, 190, 105),
-                _ => TEXT_MUTED,
+                .min_by_key(|severity| match *severity {
+                    "ERROR" => 0,
+                    "WARNING" => 1,
+                    _ => 2,
+                });
+            let marker_color = match severity {
+                Some("ERROR") => Some(Color::from_rgb8(230, 105, 105)),
+                Some("WARNING") => Some(Color::from_rgb8(226, 190, 105)),
+                _ => None,
             };
+            let marker: Element<'_, Message> = marker_color.map_or_else(
+                || Space::new().width(Length::Fixed(10.0)).into(),
+                |color| icons::icon(Icon::CircleDot, color, 10.0).into(),
+            );
             container(
-                text(line)
-                    .font(iced::Font::with_name("Source Code Pro"))
-                    .size(font_size)
-                    .color(color),
+                row![
+                    marker,
+                    text(line)
+                        .font(iced::Font::with_name("Source Code Pro"))
+                        .size(font_size)
+                        .color(TEXT_MUTED),
+                ]
+                .spacing(4)
+                .align_y(alignment::Vertical::Center),
             )
             .width(Length::Fill)
             .height(Length::Fixed(line_height))
@@ -296,21 +327,108 @@ fn line_number_gutter(app: &AppState) -> Element<'_, Message> {
         })
         .collect::<Vec<Element<'_, Message>>>();
 
-    container(
-        scrollable(column(rows).spacing(0))
-            .direction(iced::widget::scrollable::Direction::Vertical(
-                iced::widget::scrollable::Scrollbar::hidden(),
-            ))
-            .height(Length::Fill),
-    )
-    .width(Length::Fixed(48.0))
-    .height(Length::Fill)
-    .padding([8, 0])
-    .style(|_theme| iced::widget::container::Style {
-        background: Some(Background::Color(EDITOR_BG)),
-        ..Default::default()
-    })
-    .into()
+    container(column(rows).spacing(0))
+        .width(Length::Fixed(48.0))
+        .height(Length::Shrink)
+        .padding(iced::Padding {
+            top: 5.0,
+            right: 0.0,
+            bottom: 5.0,
+            left: 0.0,
+        })
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(EDITOR_BG)),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn diagnostic_underlines(app: &AppState) -> Element<'_, Message> {
+    let font_size = app.editor_font_size as f32;
+    let line_height = font_size * 1.3;
+    let character_width = font_size * 0.6;
+    let rows = (1..=app.editor.line_count())
+        .map(|line_number| {
+            let mut diagnostics = diagnostics_for_line(app, line_number)
+                .into_iter()
+                .filter(|diagnostic| {
+                    diagnostic.end_line == line_number as i64
+                        && diagnostic.end_column > diagnostic.column
+                })
+                .collect::<Vec<_>>();
+            diagnostics.sort_by_key(|diagnostic| diagnostic.column);
+
+            let mut pieces = row![];
+            let mut next_column = 1_i64;
+            for diagnostic in diagnostics {
+                let start_column = diagnostic.column.max(next_column);
+                let end_column = diagnostic.end_column;
+                if start_column > next_column {
+                    pieces = pieces.push(Space::new().width(Length::Fixed(
+                        (start_column - next_column) as f32 * character_width,
+                    )));
+                }
+                if end_column > start_column {
+                    pieces = pieces.push(
+                        container(column![
+                            Space::new().height(Length::Fill),
+                            container(Space::new())
+                                .width(Length::Fill)
+                                .height(Length::Fixed(2.0))
+                                .style(move |_theme| iced::widget::container::Style {
+                                    background: Some(Background::Color(diagnostic_color(
+                                        &diagnostic.severity,
+                                    ))),
+                                    ..Default::default()
+                                }),
+                        ])
+                        .width(Length::Fixed(
+                            (end_column - start_column) as f32 * character_width,
+                        ))
+                        .height(Length::Fixed(line_height)),
+                    );
+                    next_column = end_column;
+                }
+            }
+
+            container(pieces).height(Length::Fixed(line_height)).into()
+        })
+        .collect::<Vec<Element<'_, Message>>>();
+
+    container(column(rows).spacing(0))
+        .width(Length::Fill)
+        .height(Length::Shrink)
+        .padding(iced::Padding {
+            top: 5.0,
+            right: 0.0,
+            bottom: 5.0,
+            left: 53.0,
+        })
+        .into()
+}
+
+fn diagnostics_for_line(app: &AppState, line_number: usize) -> Vec<&Diagnostic> {
+    let Some(tab) = app.open_tabs.get(app.active_tab_index) else {
+        return Vec::new();
+    };
+    let file = tab
+        .path
+        .as_deref()
+        .unwrap_or_else(|| std::path::Path::new(&tab.label))
+        .display()
+        .to_string();
+    app.problems
+        .iter()
+        .filter(|diagnostic| diagnostic.file == file && diagnostic.line == line_number as i64)
+        .collect()
+}
+
+fn diagnostic_color(severity: &str) -> Color {
+    match severity {
+        "ERROR" => Color::from_rgb8(230, 105, 105),
+        "WARNING" => Color::from_rgb8(226, 190, 105),
+        _ => Color::from_rgb8(150, 150, 150),
+    }
 }
 
 fn completion_suggestions(app: &AppState) -> Element<'_, Message> {
@@ -561,12 +679,19 @@ fn editor_command_binding(
 #[cfg(test)]
 mod editor_tests {
     use super::{
-        TAB_TITLE_MAX_CHARS, editor_command_binding, line_number_labels, truncated_tab_title,
+        TAB_TITLE_MAX_CHARS, diagnostics_for_line, editor_command_binding, line_number_labels,
+        truncated_tab_title,
     };
     use crate::app::message::Message;
+    use crate::{
+        app::state::AppState,
+        app::update::update,
+        models::open_tab::OpenTab,
+        packages::{Diagnostic, DiagnosticPhase},
+    };
     use iced::{
         keyboard::Modifiers,
-        widget::text_editor::{Action, Binding, Content, Edit},
+        widget::text_editor::{Action, Binding, Content, Edit, Motion},
     };
 
     #[test]
@@ -621,6 +746,126 @@ mod editor_tests {
 
         content.perform(Action::Edit(Edit::Backspace));
         assert_eq!(line_number_labels(&content), ["1", "2"]);
+    }
+
+    #[test]
+    fn editor_decorations_use_only_the_diagnostic_span_on_the_active_file_line() {
+        let path = std::path::PathBuf::from("Main.java");
+        let mut app = AppState::default();
+        app.open_tabs.push(OpenTab::new(path.clone()));
+        app.active_file_path = Some(path);
+        app.problems = vec![
+            Diagnostic {
+                file: "Main.java".to_string(),
+                line: 2,
+                column: 8,
+                end_line: 2,
+                end_column: 14,
+                severity: "ERROR".to_string(),
+                phase: DiagnosticPhase::Compile,
+                message: "Invalid expression".to_string(),
+            },
+            Diagnostic {
+                file: "Other.java".to_string(),
+                line: 2,
+                column: 1,
+                end_line: 2,
+                end_column: 8,
+                severity: "ERROR".to_string(),
+                phase: DiagnosticPhase::Compile,
+                message: "Other file error".to_string(),
+            },
+        ];
+
+        let spans = diagnostics_for_line(&app, 2);
+
+        assert_eq!(spans.len(), 1);
+        assert_eq!((spans[0].column, spans[0].end_column), (8, 14));
+        assert!(diagnostics_for_line(&app, 1).is_empty());
+    }
+
+    #[test]
+    fn editor_scroll_keeps_buffer_line_decorations_in_the_visible_range() {
+        let path = std::path::PathBuf::from("Main.java");
+        let mut app = AppState::default();
+        app.window_height = 250.0;
+        app.open_tabs.push(OpenTab::new(path.clone()));
+        app.active_file_path = Some(path);
+        app.editor = Content::with_text(
+            &(0..50)
+                .map(|line| format!("line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let _ = update(&mut app, Message::EditorEdit(Action::Scroll { lines: 100 }));
+        let _ = update(
+            &mut app,
+            Message::EditorViewportScrolled {
+                offset_y: 800.0,
+                viewport_height: 120.0,
+            },
+        );
+        app.problems.push(Diagnostic {
+            file: "Main.java".to_string(),
+            line: 49,
+            column: 6,
+            end_line: 49,
+            end_column: 10,
+            severity: "ERROR".to_string(),
+            phase: DiagnosticPhase::Compile,
+            message: "Invalid expression".to_string(),
+        });
+
+        assert_eq!(app.editor_scroll_offset, 800.0);
+        assert_eq!(diagnostics_for_line(&app, 49).len(), 1);
+        assert_eq!(line_number_labels(&app.editor).last().unwrap(), "50");
+    }
+
+    #[test]
+    fn editor_wheel_scroll_moves_the_shared_viewport() {
+        let mut app = AppState::default();
+        app.editor_scroll_offset = 100.0;
+
+        let _ = update(&mut app, Message::EditorEdit(Action::Scroll { lines: -2 }));
+
+        assert_eq!(
+            app.editor_scroll_offset,
+            100.0 + 2.0 * app.editor_font_size as f32 * 1.3
+        );
+    }
+
+    #[test]
+    fn cursor_driven_editor_scrolling_keeps_diagnostic_lines_visible() {
+        let path = std::path::PathBuf::from("Main.java");
+        let mut app = AppState::default();
+        app.window_height = 250.0;
+        app.editor_viewport_height = 90.0;
+        app.open_tabs.push(OpenTab::new(path.clone()));
+        app.active_file_path = Some(path);
+        app.editor = Content::with_text(
+            &(0..50)
+                .map(|line| format!("line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        for _ in 0..49 {
+            let _ = update(&mut app, Message::EditorEdit(Action::Move(Motion::Down)));
+        }
+        app.problems.push(Diagnostic {
+            file: "Main.java".to_string(),
+            line: 50,
+            column: 1,
+            end_line: 50,
+            end_column: 5,
+            severity: "ERROR".to_string(),
+            phase: DiagnosticPhase::Compile,
+            message: "Invalid expression".to_string(),
+        });
+
+        assert_eq!(app.editor.cursor().position.line, 49);
+        assert!(app.editor_scroll_offset > 0.0);
+        assert_eq!(line_number_labels(&app.editor).last().unwrap(), "50");
+        assert_eq!(diagnostics_for_line(&app, 50).len(), 1);
     }
 
     #[test]

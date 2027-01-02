@@ -24,7 +24,14 @@ const EDITOR_INDENT_WIDTH: usize = 4;
 pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
     match message {
         Message::EditorEdit(action) => {
-            if action.is_edit() {
+            if let iced::widget::text_editor::Action::Scroll { lines } = action {
+                let line_height = app.editor_font_size as f32 * 1.3;
+                app.editor_scroll_offset =
+                    (app.editor_scroll_offset - lines as f32 * line_height).max(0.0);
+                return scroll_editor_to(app.editor_scroll_offset);
+            }
+            let source_changed = action.is_edit();
+            if source_changed {
                 push_editor_undo(app);
             }
             match action {
@@ -38,6 +45,18 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             }
             sync_active_editor_draft(app);
             refresh_completions(app);
+            if source_changed {
+                refresh_diagnostics(app);
+            }
+            scroll_cursor_into_view(app)
+        }
+
+        Message::EditorViewportScrolled {
+            offset_y,
+            viewport_height,
+        } => {
+            app.editor_scroll_offset = offset_y;
+            app.editor_viewport_height = viewport_height;
             Task::none()
         }
 
@@ -48,7 +67,8 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             ));
             sync_active_editor_draft(app);
             refresh_completions(app);
-            Task::none()
+            refresh_diagnostics(app);
+            scroll_cursor_into_view(app)
         }
 
         Message::EditorNewline => {
@@ -70,7 +90,8 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             ));
             sync_active_editor_draft(app);
             refresh_completions(app);
-            Task::none()
+            refresh_diagnostics(app);
+            scroll_cursor_into_view(app)
         }
 
         Message::EditorUndo => {
@@ -79,8 +100,9 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                 app.editor = previous;
                 sync_active_editor_draft(app);
                 refresh_completions(app);
+                refresh_diagnostics(app);
             }
-            Task::none()
+            scroll_cursor_into_view(app)
         }
 
         Message::EditorRedo => {
@@ -89,8 +111,9 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                 app.editor = next;
                 sync_active_editor_draft(app);
                 refresh_completions(app);
+                refresh_diagnostics(app);
             }
-            Task::none()
+            scroll_cursor_into_view(app)
         }
 
         Message::AcceptCompletion(index) => {
@@ -287,6 +310,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         app.highlight_settings = app.packages.settings_for_path(&path);
                         app.active_file_path = Some(path);
                         refresh_completions(app);
+                        refresh_diagnostics(app);
                         app.status_message = None;
                     }
                     Err(err) => {
@@ -368,6 +392,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                 .packages
                 .settings_for_path(std::path::Path::new(&new_file.name));
             refresh_completions(app);
+            refresh_diagnostics(app);
             app.status_message = Some(format!("Created a {package_name} file"));
             Task::none()
         }
@@ -383,6 +408,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                     app.highlight_settings = app.packages.settings_for_path(path);
                 }
                 refresh_completions(app);
+                refresh_diagnostics(app);
             } else {
                 app.status_message = Some(format!("Package '{package_id}' was not found"));
             }
@@ -586,6 +612,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                             }
                             refresh_explorer(app);
                             refresh_completions(app);
+                            refresh_diagnostics(app);
                         }
                         Err(error) => {
                             dialog.error = Some(error.to_string());
@@ -622,7 +649,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
 
         Message::OpenFile(path) => {
             app.explorer_context_menu = None;
-            match fs::read_to_string(&path) {
+            let opened = match fs::read_to_string(&path) {
                 Ok(contents) => {
                     if let Some(idx) = app
                         .open_tabs
@@ -643,16 +670,25 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         clear_editor_history(app);
                     }
                     app.highlight_settings = app.packages.settings_for_path(&path);
-                    app.active_file_path = Some(path);
+                    app.active_file_path = Some(path.clone());
                     refresh_completions(app);
+                    refresh_diagnostics(app);
                     app.status_message = None;
+                    true
                 }
                 Err(err) => {
                     app.status_message = Some(format!("Failed to open file: {err}"));
+                    false
                 }
+            };
+            if opened {
+                reset_editor_scroll(app)
+            } else {
+                Task::none()
             }
-            Task::none()
         }
+
+        Message::JumpToLocation { path, line, column } => jump_to_location(app, path, line, column),
 
         Message::SwitchTab(index) => {
             if let Some(tab) = app.open_tabs.get(index).cloned() {
@@ -668,7 +704,9 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         .settings_for_path(std::path::Path::new(&tab.label));
                 }
                 refresh_completions(app);
+                refresh_diagnostics(app);
                 app.status_message = None;
+                return reset_editor_scroll(app);
             }
             Task::none()
         }
@@ -715,6 +753,8 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                     }
                 }
                 refresh_completions(app);
+                refresh_diagnostics(app);
+                return reset_editor_scroll(app);
             }
             Task::none()
         }
@@ -803,6 +843,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                         app.active_file_path = Some(path.clone());
                         app.highlight_settings = app.packages.settings_for_path(&path);
                         refresh_completions(app);
+                        refresh_diagnostics(app);
                         app.status_message = Some(format!("Saved {}", path.display()));
                     }
                     Err(err) => app.status_message = Some(format!("Failed to save: {err}")),
@@ -1139,6 +1180,71 @@ fn clear_editor_history(app: &mut AppState) {
     app.editor_redo.clear();
 }
 
+fn scroll_cursor_into_view(app: &mut AppState) -> Task<Message> {
+    if app.editor_viewport_height <= 0.0 {
+        return Task::none();
+    }
+
+    let line_height = app.editor_font_size as f32 * 1.3;
+    let cursor_line = app.editor.cursor().position.line;
+    let line_top = cursor_line as f32 * line_height + 5.0;
+    let line_bottom = line_top + line_height;
+    let next_offset = if line_top < app.editor_scroll_offset {
+        line_top
+    } else if line_bottom > app.editor_scroll_offset + app.editor_viewport_height {
+        line_bottom - app.editor_viewport_height
+    } else {
+        return Task::none();
+    };
+    app.editor_scroll_offset = next_offset.max(0.0);
+    scroll_editor_to(app.editor_scroll_offset)
+}
+
+fn reset_editor_scroll(app: &mut AppState) -> Task<Message> {
+    app.editor_scroll_offset = 0.0;
+    scroll_editor_to(0.0)
+}
+
+fn scroll_editor_to(offset_y: f32) -> Task<Message> {
+    iced::widget::operation::scroll_to(
+        iced::widget::Id::new("source-editor-scroll"),
+        iced::widget::scrollable::AbsoluteOffset {
+            x: Some(0.0),
+            y: Some(offset_y),
+        },
+    )
+}
+
+fn jump_to_location(
+    app: &mut AppState,
+    path: PathBuf,
+    line: usize,
+    column: usize,
+) -> Task<Message> {
+    let _ = update(app, Message::OpenFile(path.clone()));
+    if app.active_file_path.as_ref() != Some(&path) {
+        return Task::none();
+    }
+
+    let line_index = line
+        .saturating_sub(1)
+        .min(app.editor.line_count().saturating_sub(1));
+    let column_index = app.editor.line(line_index).map_or(0, |source_line| {
+        column
+            .saturating_sub(1)
+            .min(source_line.text.chars().count())
+    });
+    app.editor.move_to(iced::widget::text_editor::Cursor {
+        position: iced::widget::text_editor::Position {
+            line: line_index,
+            column: column_index,
+        },
+        selection: None,
+    });
+    app.editor_scroll_offset = line_index as f32 * app.editor_font_size as f32 * 1.3 + 5.0;
+    scroll_editor_to(app.editor_scroll_offset)
+}
+
 fn sync_active_editor_draft(app: &mut AppState) {
     if let Some(tab) = app.open_tabs.get_mut(app.active_tab_index) {
         tab.set_draft(app.editor.text());
@@ -1146,7 +1252,6 @@ fn sync_active_editor_draft(app: &mut AppState) {
 }
 
 fn refresh_completions(app: &mut AppState) {
-    refresh_diagnostics(app);
     let Some(tab) = app.open_tabs.get(app.active_tab_index) else {
         app.completion_suggestions.clear();
         app.completion_prefix_len = 0;
@@ -1358,6 +1463,7 @@ fn accept_completion(app: &mut AppState, index: usize) {
     ));
     sync_active_editor_draft(app);
     refresh_completions(app);
+    refresh_diagnostics(app);
 }
 
 fn clamp_sidebar_width(width: f32, window_width: f32) -> f32 {
@@ -1614,6 +1720,7 @@ fn expand_folder_path(nodes: &mut [FileNode], target: &Path) {
 
 fn close_deleted_file_tabs(app: &mut AppState, path: &Path) {
     clear_file_diagnostics(app, &path.display().to_string());
+    app.editor_scroll_offset = 0.0;
     let active_index = app.active_tab_index;
     let removed_before_active = app
         .open_tabs
@@ -1658,7 +1765,10 @@ mod tests {
             state::{AppState, PanelTab},
         },
         models::open_tab::OpenTab,
-        packages::{JavaPackage, Package, compile_sources_with_java, parse_diagnostics},
+        packages::{
+            Diagnostic, DiagnosticPhase, JavaPackage, Package, compile_sources_with_java,
+            parse_diagnostics,
+        },
     };
     use iced::widget::text_editor::{Action, Edit};
     use std::path::PathBuf;
@@ -1880,6 +1990,35 @@ mod tests {
     }
 
     #[test]
+    fn clicking_editor_preserves_compiler_diagnostics() {
+        let path = PathBuf::from("Main.java");
+        let mut tab = OpenTab::new(path.clone());
+        tab.set_content("class Main {}".to_string());
+        let mut app = AppState::default();
+        app.open_tabs.push(tab);
+        app.active_file_path = Some(path);
+        app.editor = iced::widget::text_editor::Content::with_text("class Main {}");
+        app.problems.push(Diagnostic {
+            file: "Main.java".to_string(),
+            line: 1,
+            column: 7,
+            end_line: 1,
+            end_column: 11,
+            severity: "ERROR".to_string(),
+            phase: DiagnosticPhase::Compile,
+            message: "Compiler error".to_string(),
+        });
+
+        let _ = update(
+            &mut app,
+            Message::EditorEdit(Action::Click(iced::Point { x: 0.0, y: 0.0 })),
+        );
+
+        assert_eq!(app.problems.len(), 1);
+        assert_eq!(app.problems[0].phase, DiagnosticPhase::Compile);
+    }
+
+    #[test]
     fn fixing_java_syntax_replaces_the_file_syntax_diagnostic() {
         let path = PathBuf::from("Main.java");
         let mut tab = OpenTab::new(path.clone());
@@ -1915,6 +2054,30 @@ mod tests {
 
         let _ = update(&mut app, Message::CloseTab(0));
         assert!(app.problems.is_empty());
+    }
+
+    #[test]
+    fn location_navigation_opens_an_unopened_file_at_the_reported_position() {
+        let directory = tempfile::tempdir().expect("create project directory");
+        let path = directory.path().join("Main.java");
+        std::fs::write(&path, "class Main {\n    void run() {}\n}\n")
+            .expect("write project source");
+        let mut app = AppState::default();
+        app.workspace_root = Some(directory.path().to_path_buf());
+
+        let _ = update(
+            &mut app,
+            Message::JumpToLocation {
+                path: path.clone(),
+                line: 2,
+                column: 8,
+            },
+        );
+
+        assert_eq!(app.open_tabs.len(), 1);
+        assert_eq!(app.active_file_path.as_ref(), Some(&path));
+        assert_eq!(app.editor.cursor().position.line, 1);
+        assert_eq!(app.editor.cursor().position.column, 7);
     }
 
     #[test]
@@ -2251,6 +2414,7 @@ mod tests {
         assert!(app.problems[0].file.ends_with("Broken.java"));
         assert_eq!(app.problems[0].line, 1);
         assert!(app.problems[0].column > 0);
+        assert!(app.problems[0].end_column > app.problems[0].column + 1);
         assert_eq!(app.problems[0].severity, "ERROR");
         assert_eq!(
             app.problems[0].phase,
