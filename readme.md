@@ -4,7 +4,7 @@
   <img src="assets/icon.png" alt="Stark Code icon" width="192">
 </p>
 
-**An Open-Source Lightweight IDE built in Rust!**
+**An Community-Driven Open-Source Lightweight IDE built in Rust!**
 
 A fast, focused development environment designed to stay out of your way.
 

@@ -9,7 +9,8 @@ use crate::widgets::icons::Icon;
 #[cfg(test)]
 pub use java::JavaPackage;
 pub use java::{
-    CompilationOutput, Diagnostic, compile_sources_with_java, java_file_template, parse_diagnostics,
+    CompilationOutput, Diagnostic, DiagnosticPhase, compile_sources_with_java, java_file_template,
+    parse_diagnostics,
 };
 
 pub struct PackageContext;

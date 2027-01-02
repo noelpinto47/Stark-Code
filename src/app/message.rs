@@ -11,6 +11,10 @@ use std::sync::{Arc, Mutex};
 pub enum Message {
     Sidebar(SidebarMessage),
     EditorEdit(text_editor::Action),
+    EditorViewportScrolled {
+        offset_y: f32,
+        viewport_height: f32,
+    },
     EditorIndent,
     EditorNewline,
     EditorUndo,
@@ -58,6 +62,11 @@ pub enum Message {
     RefreshExplorer,
     SearchQueryChanged(String),
     OpenFile(PathBuf),
+    JumpToLocation {
+        path: PathBuf,
+        line: usize,
+        column: usize,
+    },
     SwitchTab(usize),
     CloseTab(usize),
     Save,
@@ -99,6 +108,7 @@ pub enum Message {
 
 #[derive(Debug, Clone)]
 pub struct RunCompilation {
+    pub file: String,
     pub diagnostics: Vec<Diagnostic>,
     pub output: Arc<CompilationOutput>,
     pub java_executable: String,
