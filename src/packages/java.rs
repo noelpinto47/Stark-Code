@@ -8,7 +8,8 @@ use std::process::{Command, ExitStatus};
 use serde::Deserialize;
 
 use crate::packages::{
-    CompletionKind, CompletionSuggestion, Package, PackageContext, PackageFile, PackageSetting,
+    CompletionKind, CompletionSuggestion, MethodFlow, Package, PackageContext, PackageFile,
+    PackageSetting,
 };
 use crate::widgets::icons::Icon;
 
@@ -322,6 +323,10 @@ impl Package for JavaPackage {
 
     fn diagnostics(&self, source: &str, file: &str) -> Vec<Diagnostic> {
         java_diagnostics(&self.grammar, source, file)
+    }
+
+    fn flowgraphs(&self, source: &str, _file: &str) -> Vec<MethodFlow> {
+        super::java_flow::method_flows(&self.grammar, source)
     }
 }
 

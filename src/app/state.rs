@@ -9,7 +9,7 @@ use crate::extensions::Extension;
 use crate::highlight::default_settings;
 use crate::models::file_tree::FileNode;
 use crate::models::open_tab::OpenTab;
-use crate::packages::{CompletionSuggestion, Diagnostic, PackageRegistry};
+use crate::packages::{CompletionSuggestion, Diagnostic, MethodFlow, PackageRegistry};
 use crate::widgets::sidebar::SidebarItem;
 
 const INITIAL_SIDEBAR_WIDTH: f32 = 184.0;
@@ -23,6 +23,7 @@ pub enum PanelTab {
     Output,
     DebugConsole,
     Terminal,
+    LogicGraph,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +145,9 @@ pub struct AppState {
     pub resource_processes: Vec<ProcessUsage>,
     pub completion_suggestions: Vec<CompletionSuggestion>,
     pub completion_prefix_len: usize,
+    // Derived logic graph for the active file
+    pub method_flows: Vec<MethodFlow>,
+    pub selected_flow_method: usize,
 }
 
 impl AppState {
@@ -232,6 +236,8 @@ impl Default for AppState {
             resource_processes: Vec::new(),
             completion_suggestions: Vec::new(),
             completion_prefix_len: 0,
+            method_flows: Vec::new(),
+            selected_flow_method: 0,
         };
         if !cfg!(test) {
             app.apply_persisted(&crate::config::load());

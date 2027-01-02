@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-iced = { version = "0.14.0", features = ["svg", "image", "tokio"] }
+iced = { version = "0.14.0", features = ["svg", "image", "tokio", "canvas"] }
 iced_highlighter = "0.14.0"
 rfd = "0.15"
 portable-pty = "0.8"

@@ -236,6 +236,13 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
 
+        Message::SelectFlowMethod(index) => {
+            if index < app.method_flows.len() {
+                app.selected_flow_method = index;
+            }
+            Task::none()
+        }
+
         Message::ClosePanel => {
             app.show_panel = false;
             Task::none()
@@ -1177,12 +1184,28 @@ fn refresh_completions(app: &mut AppState) {
 }
 
 fn refresh_diagnostics(app: &mut AppState) {
+    refresh_flowgraphs(app);
     let Some(tab) = app.open_tabs.get(app.active_tab_index) else {
         app.problems.clear();
         return;
     };
     let path = tab.path.as_deref().unwrap_or_else(|| Path::new(&tab.label));
     app.problems = app.packages.diagnostics_for_path(path, &app.editor.text());
+}
+
+/// Re-derive the control-flow graphs for the active tab. The graph is never
+/// stored in the file; it is rebuilt from the editor text every time.
+fn refresh_flowgraphs(app: &mut AppState) {
+    let Some(tab) = app.open_tabs.get(app.active_tab_index) else {
+        app.method_flows.clear();
+        app.selected_flow_method = 0;
+        return;
+    };
+    let path = tab.path.as_deref().unwrap_or_else(|| Path::new(&tab.label));
+    app.method_flows = app.packages.flowgraphs_for_path(path, &app.editor.text());
+    if app.selected_flow_method >= app.method_flows.len() {
+        app.selected_flow_method = 0;
+    }
 }
 
 fn is_java_identifier_part(character: char) -> bool {

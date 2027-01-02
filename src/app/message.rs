@@ -23,6 +23,7 @@ pub enum Message {
     ToggleEditorWordWrap,
     ToggleTerminal,
     OpenPanel(PanelTab),
+    SelectFlowMethod(usize),
     ClosePanel,
     ToggleFileMenu,
     ToggleNewFileMenu,

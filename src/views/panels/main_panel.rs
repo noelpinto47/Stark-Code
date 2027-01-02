@@ -10,7 +10,7 @@ use crate::{
     },
     packages::Diagnostic,
     theme,
-    views::panels::terminal,
+    views::panels::{logic_graph, terminal},
     widgets::icons::{self, Icon},
 };
 
@@ -26,6 +26,7 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
         tab("Output", PanelTab::Output, app.active_panel),
         tab("Debug Console", PanelTab::DebugConsole, app.active_panel),
         tab("Terminal", PanelTab::Terminal, app.active_panel),
+        tab("Logic Graph", PanelTab::LogicGraph, app.active_panel),
         Space::new().width(Length::Fill),
     ]
     .spacing(8)
@@ -51,6 +52,7 @@ pub fn view(app: &AppState) -> iced::widget::Container<'_, Message> {
 
     let body: iced::Element<'_, Message> = match app.active_panel {
         PanelTab::Terminal => terminal::view(app).into(),
+        PanelTab::LogicGraph => logic_graph::view(app),
         PanelTab::Problems => problems_view(&app.problems),
         PanelTab::Output => output_view(&app.output),
         PanelTab::DebugConsole => empty_state(
@@ -169,12 +171,14 @@ fn tab<'a>(label: &'a str, tab: PanelTab, active: PanelTab) -> iced::widget::But
         PanelTab::Output => 88.0,
         PanelTab::DebugConsole => 124.0,
         PanelTab::Terminal => 95.0,
+        PanelTab::LogicGraph => 118.0,
     };
     let icon_name = match tab {
         PanelTab::Problems => Icon::CircleCheck,
         PanelTab::Output => Icon::FileText,
         PanelTab::DebugConsole => Icon::Bug,
         PanelTab::Terminal => Icon::Terminal,
+        PanelTab::LogicGraph => Icon::GitBranch,
     };
 
     button(
