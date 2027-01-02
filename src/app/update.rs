@@ -1,4 +1,6 @@
-use crate::app::state::{ExplorerDialog, ExplorerDialogKind, PanelTab};
+use crate::app::state::{
+    ConfirmAction, ConfirmDialog, ExplorerDialog, ExplorerDialogKind, PanelTab, Shortcut,
+};
 use crate::app::subscription::java_process_stream;
 use crate::models::file_tree::FileNode;
 use crate::models::open_tab::OpenTab;
@@ -134,16 +136,19 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
 
         Message::DecreaseEditorFontSize => {
             app.editor_font_size = app.editor_font_size.saturating_sub(1).max(10);
+            persist_settings(app);
             Task::none()
         }
 
         Message::IncreaseEditorFontSize => {
             app.editor_font_size = app.editor_font_size.saturating_add(1).min(28);
+            persist_settings(app);
             Task::none()
         }
 
         Message::ToggleEditorWordWrap => {
             app.editor_word_wrap = !app.editor_word_wrap;
+            persist_settings(app);
             Task::none()
         }
 
@@ -383,6 +388,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                     app.highlight_settings = app.packages.settings_for_path(path);
                 }
                 refresh_completions(app);
+                persist_settings(app);
             } else {
                 app.status_message = Some(format!("Package '{package_id}' was not found"));
             }
@@ -397,6 +403,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         Message::SelectJavaToolchain(path) => {
             if app.packages.select_toolchain("java", &path) {
                 app.status_message = Some(format!("Selected Java toolchain: {path}"));
+                persist_settings(app);
             } else {
                 app.status_message = Some(format!("Could not use Java toolchain: {path}"));
             }
@@ -433,6 +440,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             });
             if let Some(path) = selected_path {
                 app.status_message = Some(format!("Selected Java toolchain: {path}"));
+                persist_settings(app);
             } else {
                 app.status_message =
                     Some("Selected folder does not contain a usable JDK".to_string());
@@ -674,40 +682,37 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         }
 
         Message::CloseTab(index) => {
-            if index < app.open_tabs.len() {
-                if app.open_tabs[index].dirty {
-                    app.status_message =
-                        Some("Save the file before closing the unsaved tab".to_string());
-                    return Task::none();
-                }
-
-                app.open_tabs.remove(index);
-                if app.open_tabs.is_empty() {
-                    app.editor = iced::widget::text_editor::Content::new();
-                    clear_editor_history(app);
-                    app.active_file_path = None;
-                    app.highlight_settings = crate::highlight::default_settings();
-                    app.active_tab_index = 0;
-                } else if app.active_tab_index >= app.open_tabs.len() {
-                    app.active_tab_index = app.open_tabs.len() - 1;
-                } else if index < app.active_tab_index {
-                    app.active_tab_index -= 1;
-                }
-
-                if let Some(tab) = app.open_tabs.get(app.active_tab_index).cloned() {
-                    app.editor = iced::widget::text_editor::Content::with_text(&tab.draft);
-                    clear_editor_history(app);
-                    app.active_file_path = tab.path.clone();
-                    if let Some(path) = &tab.path {
-                        app.highlight_settings = app.packages.settings_for_path(path);
-                    } else {
-                        app.highlight_settings = app
-                            .packages
-                            .settings_for_path(std::path::Path::new(&tab.label));
-                    }
-                }
-                refresh_completions(app);
+            if let Some(tab) = app.open_tabs.get(index)
+                && tab.dirty
+            {
+                let label = tab.label.clone();
+                app.confirm_dialog = Some(ConfirmDialog {
+                    title: "Close unsaved tab".to_string(),
+                    message: format!("{label} has unsaved changes. Close it without saving?"),
+                    confirm_label: "Discard and close".to_string(),
+                    action: ConfirmAction::CloseTab(index),
+                });
+                return Task::none();
             }
+            close_tab_now(app, index);
+            Task::none()
+        }
+
+        Message::ConfirmAccept => {
+            let Some(dialog) = app.confirm_dialog.take() else {
+                return Task::none();
+            };
+            match dialog.action {
+                ConfirmAction::CloseTab(index) => {
+                    close_tab_now(app, index);
+                    Task::none()
+                }
+                ConfirmAction::CloseWindow => close_window(),
+            }
+        }
+
+        Message::ConfirmCancel => {
+            app.confirm_dialog = None;
             Task::none()
         }
 
@@ -890,7 +895,11 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         Message::WindowMaximize => window::latest().and_then(window::toggle_maximize),
 
         #[cfg(not(target_os = "macos"))]
-        Message::WindowClose => window::latest().and_then(window::close),
+        Message::WindowClose => request_window_close(app),
+
+        Message::WindowCloseRequested => request_window_close(app),
+
+        Message::Shortcut(shortcut) => handle_shortcut(app, shortcut),
 
         Message::TerminalStarted(pty, writer, process_id) => {
             app.terminal_pid = process_id;
@@ -1359,6 +1368,95 @@ fn resize_terminal(app: &mut AppState) -> Result<(), String> {
     Ok(())
 }
 
+fn persist_settings(app: &AppState) {
+    // Tests must stay hermetic: never write to the real user config directory.
+    if cfg!(test) {
+        return;
+    }
+    crate::config::save(&app.persisted_snapshot());
+}
+
+/// Resolve a global shortcut into the same message the menus and editor use.
+fn handle_shortcut(app: &mut AppState, shortcut: Shortcut) -> Task<Message> {
+    if app.show_settings || app.explorer_dialog.is_some() || app.confirm_dialog.is_some() {
+        return Task::none();
+    }
+    match shortcut {
+        Shortcut::Save => update(app, Message::Save),
+        Shortcut::SaveAs => update(app, Message::SaveAsClicked),
+        Shortcut::OpenFile => update(app, Message::OpenFileClicked),
+        Shortcut::NewFile => update(app, Message::NewFile),
+        Shortcut::RunJava => update(app, Message::RunActiveJava),
+        Shortcut::CloseTab => {
+            if app.open_tabs.is_empty() {
+                Task::none()
+            } else {
+                update(app, Message::CloseTab(app.active_tab_index))
+            }
+        }
+    }
+}
+
+/// Remove a tab without asking about unsaved changes and reload the editor
+/// from the tab that becomes active.
+fn close_tab_now(app: &mut AppState, index: usize) {
+    if index >= app.open_tabs.len() {
+        return;
+    }
+
+    app.open_tabs.remove(index);
+    if app.open_tabs.is_empty() {
+        app.editor = iced::widget::text_editor::Content::new();
+        clear_editor_history(app);
+        app.active_file_path = None;
+        app.highlight_settings = crate::highlight::default_settings();
+        app.active_tab_index = 0;
+    } else if app.active_tab_index >= app.open_tabs.len() {
+        app.active_tab_index = app.open_tabs.len() - 1;
+    } else if index < app.active_tab_index {
+        app.active_tab_index -= 1;
+    }
+
+    if let Some(tab) = app.open_tabs.get(app.active_tab_index).cloned() {
+        app.editor = iced::widget::text_editor::Content::with_text(&tab.draft);
+        clear_editor_history(app);
+        app.active_file_path = tab.path.clone();
+        if let Some(path) = &tab.path {
+            app.highlight_settings = app.packages.settings_for_path(path);
+        } else {
+            app.highlight_settings = app
+                .packages
+                .settings_for_path(std::path::Path::new(&tab.label));
+        }
+    }
+    refresh_completions(app);
+}
+
+fn close_window() -> Task<Message> {
+    window::latest().and_then(window::close)
+}
+
+/// Ask before closing when any tab has unsaved changes; otherwise close the
+/// window right away.
+fn request_window_close(app: &mut AppState) -> Task<Message> {
+    let dirty_tabs = app.open_tabs.iter().filter(|tab| tab.dirty).count();
+    if dirty_tabs == 0 {
+        return close_window();
+    }
+    let message = if dirty_tabs == 1 {
+        "You have unsaved changes in one tab. Close the window without saving?".to_string()
+    } else {
+        format!("You have unsaved changes in {dirty_tabs} tabs. Close the window without saving?")
+    };
+    app.confirm_dialog = Some(ConfirmDialog {
+        title: "Close window".to_string(),
+        message,
+        confirm_label: "Discard and close".to_string(),
+        action: ConfirmAction::CloseWindow,
+    });
+    Task::none()
+}
+
 fn main_class_name(path: &Path, source: &str) -> Option<String> {
     let class_name = path.file_stem()?.to_str()?;
     let package_name = source.lines().find_map(|line| {
@@ -1590,8 +1688,9 @@ mod tests {
     use crate::{
         app::{
             message::Message,
-            state::{AppState, PanelTab},
+            state::{AppState, ConfirmAction, ConfirmDialog, PanelTab, Shortcut},
         },
+        config::PersistedSettings,
         models::open_tab::OpenTab,
         packages::{JavaPackage, Package, compile_sources_with_java, parse_diagnostics},
     };
@@ -2209,5 +2308,95 @@ mod tests {
                 .as_deref()
                 .is_some_and(|s| s.starts_with("Compiling "))
         );
+    }
+
+    #[test]
+    fn closing_a_dirty_tab_asks_before_discarding_changes() {
+        let mut app = AppState::default();
+        app.open_tabs.push(OpenTab::untitled(1));
+        app.open_tabs.push(OpenTab::untitled(2));
+        app.open_tabs[0].set_draft("changed".to_string());
+        assert!(app.open_tabs[0].dirty);
+
+        let _ = update(&mut app, Message::CloseTab(0));
+        assert_eq!(app.open_tabs.len(), 2);
+        let dialog = app.confirm_dialog.as_ref().expect("confirm dialog opens");
+        assert_eq!(dialog.action, ConfirmAction::CloseTab(0));
+
+        let _ = update(&mut app, Message::ConfirmCancel);
+        assert!(app.confirm_dialog.is_none());
+        assert_eq!(app.open_tabs.len(), 2);
+
+        let _ = update(&mut app, Message::CloseTab(0));
+        let _ = update(&mut app, Message::ConfirmAccept);
+        assert!(app.confirm_dialog.is_none());
+        assert_eq!(app.open_tabs.len(), 1);
+        assert_eq!(app.open_tabs[0].label, "Untitled-2");
+    }
+
+    #[test]
+    fn closing_the_window_asks_when_tabs_have_unsaved_changes() {
+        let mut app = AppState::default();
+        let _ = update(&mut app, Message::WindowCloseRequested);
+        assert!(app.confirm_dialog.is_none());
+
+        app.open_tabs.push(OpenTab::untitled(1));
+        app.open_tabs[0].set_draft("changed".to_string());
+        let _ = update(&mut app, Message::WindowCloseRequested);
+        let dialog = app.confirm_dialog.as_ref().expect("confirm dialog opens");
+        assert_eq!(dialog.action, ConfirmAction::CloseWindow);
+
+        let _ = update(&mut app, Message::ConfirmCancel);
+        assert!(app.confirm_dialog.is_none());
+        assert_eq!(app.open_tabs.len(), 1);
+    }
+
+    #[test]
+    fn global_shortcuts_reuse_the_editor_commands() {
+        let mut app = AppState::default();
+        app.open_tabs.push(OpenTab::untitled(1));
+        app.open_tabs.push(OpenTab::untitled(2));
+        app.active_tab_index = 1;
+
+        let _ = update(&mut app, Message::Shortcut(Shortcut::CloseTab));
+        assert_eq!(app.open_tabs.len(), 1);
+        assert_eq!(app.active_tab_index, 0);
+        assert_eq!(app.open_tabs[0].label, "Untitled-1");
+    }
+
+    #[test]
+    fn shortcuts_are_ignored_while_a_dialog_is_open() {
+        let mut app = AppState::default();
+        app.open_tabs.push(OpenTab::untitled(1));
+        app.confirm_dialog = Some(ConfirmDialog {
+            title: "Close window".to_string(),
+            message: "Unsaved changes".to_string(),
+            confirm_label: "Discard and close".to_string(),
+            action: ConfirmAction::CloseWindow,
+        });
+
+        let _ = update(&mut app, Message::Shortcut(Shortcut::CloseTab));
+        assert_eq!(app.open_tabs.len(), 1);
+        assert!(app.confirm_dialog.is_some());
+    }
+
+    #[test]
+    fn persisted_settings_apply_to_state_and_snapshot_round_trips() {
+        let mut app = AppState::default();
+        app.apply_persisted(&PersistedSettings {
+            editor_font_size: Some(99),
+            editor_word_wrap: Some(false),
+            java_toolchain: Some("/definitely/not/a/jdk/bin/java".to_string()),
+            java_enabled: Some(false),
+        });
+
+        assert_eq!(app.editor_font_size, 28);
+        assert!(!app.editor_word_wrap);
+        assert!(!app.packages.is_enabled("java"));
+
+        let snapshot = app.persisted_snapshot();
+        assert_eq!(snapshot.editor_font_size, Some(28));
+        assert_eq!(snapshot.editor_word_wrap, Some(false));
+        assert_eq!(snapshot.java_enabled, Some(false));
     }
 }

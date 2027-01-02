@@ -79,7 +79,27 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             snap: false,
         });
 
-    if app.show_settings {
+    if app.confirm_dialog.is_some() {
+        stack![
+            base,
+            mouse_area(
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(|_theme| iced::widget::container::Style {
+                        background: Some(Background::Color(Color::from_rgba8(0, 0, 0, 0.55))),
+                        ..Default::default()
+                    })
+            )
+            .on_press(Message::ConfirmCancel),
+            container(opaque(extended_sidebar::confirm_dialog(app)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+        ]
+        .into()
+    } else if app.show_settings {
         settings::modal(base, app)
     } else if app.explorer_dialog.is_some() {
         stack![

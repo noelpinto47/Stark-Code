@@ -1,4 +1,4 @@
-use crate::app::state::{PanelTab, ProcessUsage, SettingsSection};
+use crate::app::state::{PanelTab, ProcessUsage, SettingsSection, Shortcut};
 use crate::packages::{CompilationOutput, Diagnostic};
 use crate::widgets::sidebar::SidebarMessage;
 use iced::widget::text_editor;
@@ -90,6 +90,10 @@ pub enum Message {
     JavaProcessFinished(Result<Option<i32>, String>),
     ResourceUsageUpdated(Vec<ProcessUsage>),
     AcceptCompletion(usize),
+    Shortcut(Shortcut),
+    ConfirmAccept,
+    ConfirmCancel,
+    WindowCloseRequested,
 }
 
 #[derive(Debug, Clone)]
