@@ -151,10 +151,9 @@ fn render_nodes<'a>(
         if let FileNode::Folder {
             expanded, children, ..
         } = node
+            && *expanded
         {
-            if *expanded {
-                col = col.push(render_nodes(children, depth + 1, p, active_path, packages));
-            }
+            col = col.push(render_nodes(children, depth + 1, p, active_path, packages));
         }
     }
     col.into()

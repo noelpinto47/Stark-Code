@@ -1,7 +1,4 @@
-use crate::app::{
-    message::Message,
-    state::AppState,
-};
+use crate::app::{message::Message, state::AppState};
 use crate::theme;
 use crate::widgets::icons::{self, Icon};
 use iced::{
@@ -104,6 +101,37 @@ fn status_label(label: impl Into<String>) -> iced::widget::Container<'static, Me
         .center_y(Length::Fill)
 }
 
+fn status_button(
+    icon_name: Icon,
+    label: impl Into<String>,
+    color: Option<Color>,
+    message: Message,
+) -> iced::widget::Button<'static, Message> {
+    button(
+        row![
+            icons::icon(icon_name, color.unwrap_or(STATUS_TEXT), 12.0),
+            text(label.into())
+                .size(10)
+                .color(color.unwrap_or(STATUS_TEXT)),
+        ]
+        .spacing(4)
+        .align_y(alignment::Vertical::Center),
+    )
+    .on_press(message)
+    .padding([4, 7])
+    .style(|_theme, status| iced::widget::button::Style {
+        background: (status == iced::widget::button::Status::Hovered)
+            .then_some(Background::Color(Color::from_rgb8(44, 44, 47))),
+        text_color: STATUS_ACCENT,
+        border: Border {
+            radius: 3.0.into(),
+            ..Border::default()
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::active_jdk_label;
@@ -148,36 +176,4 @@ mod tests {
                 .map(|version| format!("JDK {version}"))
         );
     }
-
-}
-
-fn status_button(
-    icon_name: Icon,
-    label: impl Into<String>,
-    color: Option<Color>,
-    message: Message,
-) -> iced::widget::Button<'static, Message> {
-    button(
-        row![
-            icons::icon(icon_name, color.unwrap_or(STATUS_TEXT), 12.0),
-            text(label.into())
-                .size(10)
-                .color(color.unwrap_or(STATUS_TEXT)),
-        ]
-        .spacing(4)
-        .align_y(alignment::Vertical::Center),
-    )
-    .on_press(message)
-    .padding([4, 7])
-    .style(|_theme, status| iced::widget::button::Style {
-        background: (status == iced::widget::button::Status::Hovered)
-            .then_some(Background::Color(Color::from_rgb8(44, 44, 47))),
-        text_color: STATUS_ACCENT,
-        border: Border {
-            radius: 3.0.into(),
-            ..Border::default()
-        },
-        shadow: Shadow::default(),
-        snap: false,
-    })
 }

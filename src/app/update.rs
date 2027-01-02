@@ -993,12 +993,12 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
         }
 
         Message::TerminalInput(input) => {
-            if app.show_panel && app.active_panel == PanelTab::Terminal {
-                if let Some(writer) = &app.terminal_writer {
-                    if let Err(error) = writer.lock().unwrap().write_all(input.as_bytes()) {
-                        app.status_message = Some(format!("Could not write to terminal: {error}"));
-                    }
-                }
+            if app.show_panel
+                && app.active_panel == PanelTab::Terminal
+                && let Some(writer) = &app.terminal_writer
+                && let Err(error) = writer.lock().unwrap().write_all(input.as_bytes())
+            {
+                app.status_message = Some(format!("Could not write to terminal: {error}"));
             }
             Task::none()
         }
@@ -1536,11 +1536,10 @@ fn expand_folder_path(nodes: &mut [FileNode], target: &Path) {
             children,
             ..
         } = node
+            && target.starts_with(path)
         {
-            if target.starts_with(path) {
-                *expanded = true;
-                expand_folder_path(children, target);
-            }
+            *expanded = true;
+            expand_folder_path(children, target);
         }
     }
 }

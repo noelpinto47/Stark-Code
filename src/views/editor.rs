@@ -152,12 +152,14 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         })
         .collect::<Vec<_>>();
 
-    let tab_strip = row![scrollable(row(tabs).spacing(1).height(Length::Fill))
-        .direction(iced::widget::scrollable::Direction::Horizontal(
-            iced::widget::scrollable::Scrollbar::hidden(),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill),]
+    let tab_strip = row![
+        scrollable(row(tabs).spacing(1).height(Length::Fill))
+            .direction(iced::widget::scrollable::Direction::Horizontal(
+                iced::widget::scrollable::Scrollbar::hidden(),
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    ]
     .align_y(alignment::Vertical::Center)
     .padding([0, 10]);
 
@@ -175,52 +177,53 @@ fn main_content(app: &AppState) -> iced::widget::Container<'_, Message> {
         });
 
     let breadcrumbs = breadcrumbs(app);
-    let editor_area: Element<'_, Message> = if app.open_tabs.is_empty() && app.workspace_root.is_some() {
-        Space::new().width(Length::Fill).height(Length::Fill).into()
-    } else if app.open_tabs.is_empty() {
-        welcome_editor(false)
-    } else {
-        stack![
-            row![
-                line_number_gutter(app),
-                text_editor(&app.editor)
-                    .id("source-editor")
-                    .placeholder("Start typing...")
-                    .key_binding(move |key_press| {
-                        editor_key_binding(
-                            key_press,
-                            app.active_tab_index,
-                            !app.completion_suggestions.is_empty(),
+    let editor_area: Element<'_, Message> =
+        if app.open_tabs.is_empty() && app.workspace_root.is_some() {
+            Space::new().width(Length::Fill).height(Length::Fill).into()
+        } else if app.open_tabs.is_empty() {
+            welcome_editor(false)
+        } else {
+            stack![
+                row![
+                    line_number_gutter(app),
+                    text_editor(&app.editor)
+                        .id("source-editor")
+                        .placeholder("Start typing...")
+                        .key_binding(move |key_press| {
+                            editor_key_binding(
+                                key_press,
+                                app.active_tab_index,
+                                !app.completion_suggestions.is_empty(),
+                            )
+                        })
+                        .on_action(Message::EditorEdit)
+                        .font(iced::Font::with_name("Source Code Pro"))
+                        .size(app.editor_font_size as f32)
+                        .line_height(1.3)
+                        .wrapping(if app.editor_word_wrap {
+                            iced::widget::text::Wrapping::Word
+                        } else {
+                            iced::widget::text::Wrapping::None
+                        })
+                        .height(Length::Fill)
+                        .highlight_with::<Highlighter>(
+                            app.highlight_settings.clone(),
+                            |highlight, _theme| highlight.to_format(),
                         )
-                    })
-                    .on_action(Message::EditorEdit)
-                    .font(iced::Font::with_name("Source Code Pro"))
-                    .size(app.editor_font_size as f32)
-                    .line_height(1.3)
-                    .wrapping(if app.editor_word_wrap {
-                        iced::widget::text::Wrapping::Word
-                    } else {
-                        iced::widget::text::Wrapping::None
-                    })
-                    .height(Length::Fill)
-                    .highlight_with::<Highlighter>(
-                        app.highlight_settings.clone(),
-                        |highlight, _theme| highlight.to_format(),
-                    )
-                    .style(|_theme, _status| iced::widget::text_editor::Style {
-                        background: Background::Color(EDITOR_BG),
-                        border: Border::default(),
-                        placeholder: TEXT_MUTED,
-                        value: TEXT_PRIMARY,
-                        selection: theme::ACCENT,
-                    }),
+                        .style(|_theme, _status| iced::widget::text_editor::Style {
+                            background: Background::Color(EDITOR_BG),
+                            border: Border::default(),
+                            placeholder: TEXT_MUTED,
+                            value: TEXT_PRIMARY,
+                            selection: theme::ACCENT,
+                        }),
+                ]
+                .height(Length::Fill),
+                completion_suggestions(app),
             ]
-            .height(Length::Fill),
-            completion_suggestions(app),
-        ]
-        .height(Length::Fill)
-        .into()
-    };
+            .height(Length::Fill)
+            .into()
+        };
 
     let editor = container(editor_area)
         .width(Length::Fill)
@@ -430,22 +433,20 @@ fn breadcrumbs(app: &AppState) -> Element<'_, Message> {
     .spacing(7)
     .align_y(alignment::Vertical::Center);
 
-    if let Some(path) = active_tab.and_then(|tab| tab.path.as_ref()) {
-        if let Some(root) = app.workspace_root.as_ref() {
-            if let Some(relative_parent) = path
-                .parent()
-                .and_then(|parent| parent.strip_prefix(root).ok())
-            {
-                for component in relative_parent.components() {
-                    crumbs = crumbs
-                        .push(
-                            text(component.as_os_str().to_string_lossy().into_owned())
-                                .size(12)
-                                .color(TEXT_MUTED),
-                        )
-                        .push(icons::icon(Icon::ChevronRight, TEXT_MUTED, 13.0));
-                }
-            }
+    if let Some(path) = active_tab.and_then(|tab| tab.path.as_ref())
+        && let Some(root) = app.workspace_root.as_ref()
+        && let Some(relative_parent) = path
+            .parent()
+            .and_then(|parent| parent.strip_prefix(root).ok())
+    {
+        for component in relative_parent.components() {
+            crumbs = crumbs
+                .push(
+                    text(component.as_os_str().to_string_lossy().into_owned())
+                        .size(12)
+                        .color(TEXT_MUTED),
+                )
+                .push(icons::icon(Icon::ChevronRight, TEXT_MUTED, 13.0));
         }
     }
 
@@ -558,83 +559,6 @@ fn editor_command_binding(
     Some(Binding::Custom(message))
 }
 
-#[cfg(test)]
-mod editor_tests {
-    use super::{
-        TAB_TITLE_MAX_CHARS, editor_command_binding, line_number_labels, truncated_tab_title,
-    };
-    use crate::app::message::Message;
-    use iced::{
-        keyboard::Modifiers,
-        widget::text_editor::{Action, Binding, Content, Edit},
-    };
-
-    #[test]
-    fn command_shortcuts_map_to_editor_and_file_actions() {
-        let command = if cfg!(target_os = "macos") {
-            Modifiers::LOGO
-        } else {
-            Modifiers::CTRL
-        };
-        assert!(matches!(
-            editor_command_binding(command, Some('s'), 0),
-            Some(Binding::Custom(Message::Save))
-        ));
-        assert!(matches!(
-            editor_command_binding(command, Some('c'), 0),
-            Some(Binding::Copy)
-        ));
-        assert!(matches!(
-            editor_command_binding(command, Some('x'), 0),
-            Some(Binding::Cut)
-        ));
-        assert!(matches!(
-            editor_command_binding(command, Some('v'), 0),
-            Some(Binding::Paste)
-        ));
-        assert!(matches!(
-            editor_command_binding(command, Some('a'), 0),
-            Some(Binding::SelectAll)
-        ));
-        assert!(matches!(
-            editor_command_binding(command | Modifiers::SHIFT, Some('s'), 0),
-            Some(Binding::Custom(Message::SaveAsClicked))
-        ));
-        assert!(matches!(
-            editor_command_binding(command, Some('z'), 0),
-            Some(Binding::Custom(Message::EditorUndo))
-        ));
-        assert!(matches!(
-            editor_command_binding(command | Modifiers::SHIFT, Some('z'), 0),
-            Some(Binding::Custom(Message::EditorRedo))
-        ));
-        assert!(editor_command_binding(Modifiers::empty(), Some('s'), 0).is_none());
-    }
-
-    #[test]
-    fn line_numbers_follow_inserted_and_removed_lines() {
-        let mut content = Content::with_text("first\nsecond");
-        assert_eq!(line_number_labels(&content), ["1", "2"]);
-
-        content.perform(Action::Edit(Edit::Enter));
-        assert_eq!(line_number_labels(&content), ["1", "2", "3"]);
-
-        content.perform(Action::Edit(Edit::Backspace));
-        assert_eq!(line_number_labels(&content), ["1", "2"]);
-    }
-
-    #[test]
-    fn tab_titles_fit_content_and_long_titles_keep_the_extension() {
-        let short_title = "Main.java";
-        assert_eq!(truncated_tab_title(short_title), short_title);
-
-        let long_title = truncated_tab_title("PairWithAnExtremelyLongTargetSumImplementation.java");
-        assert!(long_title.ends_with(".java"));
-        assert!(long_title.contains('…'));
-        assert_eq!(long_title.chars().count(), TAB_TITLE_MAX_CHARS);
-    }
-}
-
 fn welcome_editor(show_actions: bool) -> Element<'static, Message> {
     let actions = row![
         welcome_action("Open File", Message::OpenFileClicked, true),
@@ -686,7 +610,7 @@ fn welcome_action(
     .style(move |_theme, status| iced::widget::button::Style {
         background: if emphasized {
             Some(Background::Color(if status == button::Status::Hovered {
-                theme::ACCENT
+                theme::ACCENT_HOVER
             } else {
                 theme::ACCENT
             }))
@@ -837,5 +761,82 @@ fn tab_icon_color(title: &str) -> Color {
         "js" => Color::from_rgb8(221, 193, 91),
         "json" => Color::from_rgb8(208, 178, 89),
         _ => Color::from_rgb8(152, 152, 160),
+    }
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::{
+        TAB_TITLE_MAX_CHARS, editor_command_binding, line_number_labels, truncated_tab_title,
+    };
+    use crate::app::message::Message;
+    use iced::{
+        keyboard::Modifiers,
+        widget::text_editor::{Action, Binding, Content, Edit},
+    };
+
+    #[test]
+    fn command_shortcuts_map_to_editor_and_file_actions() {
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        assert!(matches!(
+            editor_command_binding(command, Some('s'), 0),
+            Some(Binding::Custom(Message::Save))
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('c'), 0),
+            Some(Binding::Copy)
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('x'), 0),
+            Some(Binding::Cut)
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('v'), 0),
+            Some(Binding::Paste)
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('a'), 0),
+            Some(Binding::SelectAll)
+        ));
+        assert!(matches!(
+            editor_command_binding(command | Modifiers::SHIFT, Some('s'), 0),
+            Some(Binding::Custom(Message::SaveAsClicked))
+        ));
+        assert!(matches!(
+            editor_command_binding(command, Some('z'), 0),
+            Some(Binding::Custom(Message::EditorUndo))
+        ));
+        assert!(matches!(
+            editor_command_binding(command | Modifiers::SHIFT, Some('z'), 0),
+            Some(Binding::Custom(Message::EditorRedo))
+        ));
+        assert!(editor_command_binding(Modifiers::empty(), Some('s'), 0).is_none());
+    }
+
+    #[test]
+    fn line_numbers_follow_inserted_and_removed_lines() {
+        let mut content = Content::with_text("first\nsecond");
+        assert_eq!(line_number_labels(&content), ["1", "2"]);
+
+        content.perform(Action::Edit(Edit::Enter));
+        assert_eq!(line_number_labels(&content), ["1", "2", "3"]);
+
+        content.perform(Action::Edit(Edit::Backspace));
+        assert_eq!(line_number_labels(&content), ["1", "2"]);
+    }
+
+    #[test]
+    fn tab_titles_fit_content_and_long_titles_keep_the_extension() {
+        let short_title = "Main.java";
+        assert_eq!(truncated_tab_title(short_title), short_title);
+
+        let long_title = truncated_tab_title("PairWithAnExtremelyLongTargetSumImplementation.java");
+        assert!(long_title.ends_with(".java"));
+        assert!(long_title.contains('…'));
+        assert_eq!(long_title.chars().count(), TAB_TITLE_MAX_CHARS);
     }
 }

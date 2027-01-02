@@ -432,10 +432,7 @@ mod tests {
         let workspace_root = Path::new("/workspace/project");
         let command = shell_command("/bin/sh".to_string(), Some(workspace_root));
 
-        assert_eq!(
-            command.get_cwd().map(|cwd| Path::new(cwd)),
-            Some(workspace_root)
-        );
+        assert_eq!(command.get_cwd().map(Path::new), Some(workspace_root));
     }
 
     #[test]
@@ -494,6 +491,10 @@ mod tests {
             .expect("spawn shell on PTY");
         let mut writer = pair.master.take_writer().expect("take PTY writer");
         let mut reader = pair.master.try_clone_reader().expect("clone PTY reader");
+        // Close our copy of the slave end so the master reader sees EOF once
+        // the shell exits; otherwise this test blocks forever.
+        drop(pair.slave);
+        drop(pair.master);
 
         writer
             .write_all(b"tty\nexit\n")
@@ -568,7 +569,7 @@ mod tests {
             .await
             .expect("PTY startup timed out")
             .expect("PTY stream ended before startup");
-        let Message::TerminalStarted(_, writer) = started else {
+        let Message::TerminalStarted(_, writer, _) = started else {
             panic!("expected PTY startup message, got {started:?}");
         };
         writer

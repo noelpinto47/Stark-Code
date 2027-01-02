@@ -9,7 +9,7 @@ use iced::{Size, Theme, window};
 pub fn run() -> iced::Result {
     let icon = window::icon::from_file_data(include_bytes!("../../assets/icon.png"), None)
         .expect("failed to load application icon");
-    let mut window_settings = window::Settings {
+    let window_settings = window::Settings {
         icon: Some(icon),
         decorations: cfg!(target_os = "macos"),
         transparent: !cfg!(target_os = "macos"),
