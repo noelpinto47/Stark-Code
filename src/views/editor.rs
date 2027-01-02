@@ -757,6 +757,70 @@ mod editor_tests {
     }
 
     #[test]
+    fn editor_shortcuts_fire_while_the_editor_has_focus() {
+        use super::editor_key_binding;
+        use iced::keyboard::{
+            Key,
+            key::{Code, Physical},
+        };
+        use iced::widget::text_editor::{Binding, KeyPress, Status};
+
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        let press = |character: char, code: Code, modifiers: Modifiers, status: Status| KeyPress {
+            key: Key::Character(character.to_string().into()),
+            modified_key: Key::Character(character.to_string().into()),
+            physical_key: Physical::Code(code),
+            modifiers,
+            // Plain keys carry the typed character; command combinations do not.
+            text: (modifiers == Modifiers::empty()).then(|| character.to_string().into()),
+            status,
+        };
+        let focused = Status::Focused { is_hovered: false };
+
+        // Typing in the editor: the editor itself routes Cmd/Ctrl+S and
+        // friends to the app messages, so Save keeps working while focused.
+        assert!(matches!(
+            editor_key_binding(press('s', Code::KeyS, command, focused), 0, false),
+            Some(Binding::Custom(Message::Save))
+        ));
+        assert!(matches!(
+            editor_key_binding(
+                press('s', Code::KeyS, command | Modifiers::SHIFT, focused),
+                0,
+                false
+            ),
+            Some(Binding::Custom(Message::SaveAsClicked))
+        ));
+        assert!(matches!(
+            editor_key_binding(press('r', Code::KeyR, command, focused), 0, false),
+            Some(Binding::Custom(Message::RunActiveJava))
+        ));
+        assert!(matches!(
+            editor_key_binding(press('w', Code::KeyW, command, focused), 0, false),
+            Some(Binding::Custom(Message::CloseTab(0)))
+        ));
+        // Plain typing stays ordinary text editing.
+        assert!(matches!(
+            editor_key_binding(
+                press('s', Code::KeyS, Modifiers::empty(), focused),
+                0,
+                false
+            ),
+            Some(Binding::Insert('s'))
+        ));
+        // With no focus the editor does not claim Cmd/Ctrl+S, so the global
+        // shortcut subscription handles it instead.
+        assert!(!matches!(
+            editor_key_binding(press('s', Code::KeyS, command, Status::Active), 0, false),
+            Some(Binding::Custom(Message::Save))
+        ));
+    }
+
+    #[test]
     fn line_numbers_follow_inserted_and_removed_lines() {
         let mut content = Content::with_text("first\nsecond");
         assert_eq!(line_number_labels(&content), ["1", "2"]);

@@ -22,6 +22,9 @@ const MARGIN: f32 = 16.0;
 const NODE_FILL: Color = Color::from_rgb8(28, 31, 40);
 const NODE_BORDER: Color = Color::from_rgb8(74, 80, 96);
 const EDGE_COLOR: Color = Color::from_rgb8(120, 128, 146);
+const BACK_EDGE_COLOR: Color = Color::from_rgb8(104, 160, 214);
+const BACK_EDGE_DROP: f32 = 26.0;
+const BACK_EDGE_LANE: f32 = 11.0;
 const EDGE_LABEL_COLOR: Color = theme::ACCENT;
 const DANGER: Color = Color::from_rgb8(206, 96, 88);
 const CODE_FONT: Font = Font::with_name("Source Code Pro");
@@ -200,9 +203,19 @@ impl ChartLayout {
         let width = MARGIN * 2.0
             + columns as f32 * NODE_WIDTH
             + columns.saturating_sub(1) as f32 * COLUMN_GAP;
-        let height = MARGIN * 2.0
+        let mut height = MARGIN * 2.0
             + max_rows as f32 * NODE_HEIGHT
             + max_rows.saturating_sub(1) as f32 * ROW_GAP;
+        // Loop back edges curve below the last row, so reserve room for the
+        // deepest lane plus a little space for its label.
+        let back_edges = flow
+            .edges
+            .iter()
+            .filter(|edge| !is_forward_edge(flow, edge) && edge.from < count && edge.to < count)
+            .count();
+        if back_edges > 0 {
+            height += BACK_EDGE_DROP + (back_edges as f32 - 1.0) * BACK_EDGE_LANE + 16.0;
+        }
         Self {
             positions,
             width: width.max(240.0),
@@ -238,36 +251,66 @@ impl canvas::Program<Message> for FlowChart {
                 )
             };
 
+            let mut back_lane = 0usize;
             for edge in &self.flow.edges {
-                if !is_forward_edge(&self.flow, edge) {
-                    continue;
-                }
                 let Some(from) = positions.get(edge.from) else {
                     continue;
                 };
                 let Some(to) = positions.get(edge.to) else {
                     continue;
                 };
-                let start = Point::new(from.x + NODE_WIDTH, from.y + NODE_HEIGHT / 2.0);
-                let end = Point::new(to.x, to.y + NODE_HEIGHT / 2.0);
-                let path = canvas::Path::line(start, end);
+                if is_forward_edge(&self.flow, edge) {
+                    let start = Point::new(from.x + NODE_WIDTH, from.y + NODE_HEIGHT / 2.0);
+                    let end = Point::new(to.x, to.y + NODE_HEIGHT / 2.0);
+                    let path = canvas::Path::line(start, end);
+                    frame.stroke(
+                        &path,
+                        canvas::Stroke::default()
+                            .with_color(EDGE_COLOR)
+                            .with_width(1.3),
+                    );
+                    draw_arrowhead(frame, start, end, EDGE_COLOR);
+                    if let Some(label) = &edge.label {
+                        let midpoint = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
+                        frame.fill_text(canvas::Text {
+                            content: label.clone(),
+                            position: Point::new(midpoint.x, midpoint.y - 7.0),
+                            color: EDGE_LABEL_COLOR,
+                            size: 9.0.into(),
+                            font: CODE_FONT,
+                            align_x: alignment::Horizontal::Center.into(),
+                            align_y: alignment::Vertical::Bottom,
+                            ..canvas::Text::default()
+                        });
+                    }
+                    continue;
+                }
+
+                // Loop back edge: curve below the boxes from the source back
+                // into the bottom of the node that starts the loop.
+                let (start, control_a, control_b, end) = back_edge_curve(*from, *to, back_lane);
+                back_lane += 1;
+                let path = canvas::Path::new(|builder| {
+                    builder.move_to(start);
+                    builder.bezier_curve_to(control_a, control_b, end);
+                });
                 frame.stroke(
                     &path,
                     canvas::Stroke::default()
-                        .with_color(EDGE_COLOR)
-                        .with_width(1.3),
+                        .with_color(BACK_EDGE_COLOR)
+                        .with_width(1.5),
                 );
-                draw_arrowhead(frame, start, end);
+                draw_arrowhead(frame, control_b, end, BACK_EDGE_COLOR);
                 if let Some(label) = &edge.label {
-                    let midpoint = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
+                    let midpoint = cubic_midpoint(start, control_a, control_b, end);
                     frame.fill_text(canvas::Text {
                         content: label.clone(),
-                        position: Point::new(midpoint.x, midpoint.y - 7.0),
+                        position: Point::new(midpoint.x, midpoint.y + 3.0),
                         color: EDGE_LABEL_COLOR,
                         size: 9.0.into(),
                         font: CODE_FONT,
                         align_x: alignment::Horizontal::Center.into(),
-                        align_y: alignment::Vertical::Bottom,
+                        align_y: alignment::Vertical::Top,
                         ..canvas::Text::default()
                     });
                 }
@@ -318,14 +361,14 @@ fn node_border(kind: FlowNodeKind) -> Color {
     }
 }
 
-fn draw_arrowhead(frame: &mut canvas::Frame, start: Point, end: Point) {
-    let direction = end - start;
+fn draw_arrowhead(frame: &mut canvas::Frame, from: Point, tip: Point, color: Color) {
+    let direction = tip - from;
     let length = (direction.x * direction.x + direction.y * direction.y).sqrt();
     if length < 0.001 {
         return;
     }
     let unit = Vector::new(direction.x / length, direction.y / length);
-    let back = Point::new(end.x - unit.x * 7.0, end.y - unit.y * 7.0);
+    let back = Point::new(tip.x - unit.x * 7.0, tip.y - unit.y * 7.0);
     let normal = Vector::new(-unit.y, unit.x);
     for side in [-1.0, 1.0] {
         let wing = Point::new(
@@ -333,12 +376,42 @@ fn draw_arrowhead(frame: &mut canvas::Frame, start: Point, end: Point) {
             back.y + normal.y * 3.4 * side,
         );
         frame.stroke(
-            &canvas::Path::line(end, wing),
-            canvas::Stroke::default()
-                .with_color(EDGE_COLOR)
-                .with_width(1.3),
+            &canvas::Path::line(tip, wing),
+            canvas::Stroke::default().with_color(color).with_width(1.3),
         );
     }
+}
+
+/// Endpoints and control points of the curve that carries a loop back edge
+/// from the bottom of its source box to the bottom of its target box, below
+/// every node. Each back edge in the same graph gets its own `lane` so the
+/// curves stay apart.
+fn back_edge_curve(source: Point, target: Point, lane: usize) -> (Point, Point, Point, Point) {
+    let base_y = source.y.max(target.y) + NODE_HEIGHT;
+    let depth = base_y + BACK_EDGE_DROP + lane as f32 * BACK_EDGE_LANE;
+    let (start, end) = if source == target {
+        (
+            Point::new(source.x + NODE_WIDTH * 0.75, base_y),
+            Point::new(source.x + NODE_WIDTH * 0.25, base_y),
+        )
+    } else {
+        (
+            Point::new(source.x + NODE_WIDTH * 0.5, base_y),
+            Point::new(target.x + NODE_WIDTH * 0.5, target.y + NODE_HEIGHT),
+        )
+    };
+    let control_a = Point::new(start.x, depth);
+    let control_b = Point::new(end.x, depth);
+    (start, control_a, control_b, end)
+}
+
+/// Point on a cubic Bézier at its halfway parameter, where the loop curve
+/// dips deepest.
+fn cubic_midpoint(start: Point, control_a: Point, control_b: Point, end: Point) -> Point {
+    Point::new(
+        (start.x + 3.0 * control_a.x + 3.0 * control_b.x + end.x) / 8.0,
+        (start.y + 3.0 * control_a.y + 3.0 * control_b.y + end.y) / 8.0,
+    )
 }
 
 /// Id of the shared exit node, which is created right after the entry and
@@ -361,6 +434,7 @@ fn is_forward_edge(flow: &MethodFlow, edge: &FlowEdge) -> bool {
 mod tests {
     use super::ChartLayout;
     use crate::packages::{FlowEdge, FlowNode, FlowNodeKind, MethodFlow};
+    use iced::Point;
 
     fn node(id: usize, kind: FlowNodeKind) -> FlowNode {
         FlowNode {
@@ -448,5 +522,76 @@ mod tests {
             layout.positions[3].y + super::NODE_HEIGHT + super::ROW_GAP
         );
         assert!(layout.positions[1].x > layout.positions[3].x);
+    }
+
+    #[test]
+    fn back_edge_curve_runs_below_the_boxes_and_ends_at_the_target_bottom() {
+        let source = Point::new(320.0, 20.0);
+        let target = Point::new(40.0, 20.0);
+        let (start, control_a, control_b, end) = super::back_edge_curve(source, target, 0);
+        let box_bottom = 20.0 + super::NODE_HEIGHT;
+        assert_eq!(start.y, box_bottom);
+        assert_eq!(end.y, box_bottom);
+        assert_eq!(end.x, target.x + super::NODE_WIDTH / 2.0);
+        assert!(control_a.y > box_bottom && control_b.y > box_bottom);
+        assert_eq!(control_a.y, control_b.y);
+        // The control points pull the middle of the curve below the boxes.
+        let midpoint = super::cubic_midpoint(start, control_a, control_b, end);
+        assert!(midpoint.y > box_bottom);
+
+        let (_, deeper_a, _, deeper_end) = super::back_edge_curve(source, target, 2);
+        assert!(deeper_a.y > control_a.y);
+        assert_eq!(deeper_end, end);
+    }
+
+    #[test]
+    fn self_loop_leaves_and_enters_the_same_box_at_different_points() {
+        let node = Point::new(100.0, 20.0);
+        let (start, _, _, end) = super::back_edge_curve(node, node, 0);
+        assert_ne!(start.x, end.x);
+        assert_eq!(start.y, 20.0 + super::NODE_HEIGHT);
+        assert_eq!(end.y, 20.0 + super::NODE_HEIGHT);
+    }
+
+    #[test]
+    fn layout_reserves_room_below_the_nodes_for_back_edges() {
+        let straight = MethodFlow {
+            name: "m".to_string(),
+            line: 1,
+            nodes: vec![
+                node(0, FlowNodeKind::Entry),
+                node(1, FlowNodeKind::Exit),
+                node(2, FlowNodeKind::Statement),
+            ],
+            edges: vec![edge(0, 2, None), edge(2, 1, None)],
+        };
+        let looped = MethodFlow {
+            name: "m".to_string(),
+            line: 1,
+            nodes: vec![
+                node(0, FlowNodeKind::Entry),
+                node(1, FlowNodeKind::Exit),
+                node(2, FlowNodeKind::Loop),
+                node(3, FlowNodeKind::Statement),
+            ],
+            edges: vec![
+                edge(0, 2, None),
+                edge(2, 3, Some("true")),
+                edge(3, 2, None),
+                edge(2, 1, Some("false")),
+            ],
+        };
+        let straight_layout = ChartLayout::compute(&straight);
+        let looped_layout = ChartLayout::compute(&looped);
+        let expected_node_height =
+            super::MARGIN * 2.0 + super::NODE_HEIGHT + super::MARGIN + super::BACK_EDGE_DROP + 16.0;
+        assert!(
+            looped_layout.height >= expected_node_height,
+            "looped height {} leaves room for the back edge",
+            looped_layout.height
+        );
+        // The straight graph has a diagonal edge 0 -> 1 that is forward, so
+        // it reserves no extra bottom space.
+        assert!(straight_layout.height < looped_layout.height);
     }
 }
