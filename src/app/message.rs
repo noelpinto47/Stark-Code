@@ -57,6 +57,10 @@ pub enum Message {
     RefreshExplorer,
     SearchQueryChanged(String),
     OpenFile(PathBuf),
+    OpenStackFrame {
+        path: PathBuf,
+        line: usize,
+    },
     SwitchTab(usize),
     CloseTab(usize),
     Save,
@@ -94,6 +98,7 @@ pub enum Message {
 
 #[derive(Debug, Clone)]
 pub struct RunCompilation {
+    pub file: String,
     pub diagnostics: Vec<Diagnostic>,
     pub output: Arc<CompilationOutput>,
     pub java_executable: String,

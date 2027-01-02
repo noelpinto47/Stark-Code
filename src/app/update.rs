@@ -681,6 +681,14 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                     return Task::none();
                 }
 
+                let tab = &app.open_tabs[index];
+                let file = tab
+                    .path
+                    .as_deref()
+                    .unwrap_or_else(|| Path::new(&tab.label))
+                    .display()
+                    .to_string();
+                clear_file_diagnostics(app, &file);
                 app.open_tabs.remove(index);
                 if app.open_tabs.is_empty() {
                     app.editor = iced::widget::text_editor::Content::new();
@@ -841,10 +849,16 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             }
             tab.set_content(editor_text);
 
-            app.problems.clear();
+            replace_diagnostics_for_phase(
+                app,
+                &path.display().to_string(),
+                crate::packages::DiagnosticPhase::Compile,
+                Vec::new(),
+            );
             app.show_panel = true;
             app.active_panel = PanelTab::Problems;
             app.status_message = Some(format!("Compiling {}", path.display()));
+            let diagnostic_file = path.display().to_string();
             Task::perform(
                 async move {
                     let compiler = java.clone();
@@ -865,6 +879,7 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                     let diagnostics = parse_diagnostics(&compilation.stdout)
                         .map_err(|error| format!("invalid compiler diagnostic: {error}"))?;
                     Ok(crate::app::message::RunCompilation {
+                        file: diagnostic_file,
                         diagnostics,
                         output: Arc::new(compilation),
                         java_executable: java,
@@ -933,7 +948,6 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             Err(error) => {
                 app.show_panel = true;
                 app.active_panel = PanelTab::Problems;
-                app.problems.clear();
                 app.status_message = Some(format!("Java compilation failed: {error}"));
                 Task::none()
             }
@@ -942,9 +956,11 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
                     .diagnostics
                     .iter()
                     .any(|diagnostic| diagnostic.severity == "ERROR");
-                apply_compilation_diagnostics(app, compilation.diagnostics);
+                if !apply_compilation_diagnostics(app, &compilation.file, compilation.diagnostics) {
+                    return Task::none();
+                }
                 if has_errors {
-                    focus_first_compiler_error(app);
+                    focus_first_compiler_error(app, &compilation.file);
                     app.status_message = Some("Java compilation failed".to_string());
                     Task::none()
                 } else if !app.packages.is_enabled("java") {
@@ -1009,19 +1025,55 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
 
 fn apply_compilation_diagnostics(
     app: &mut AppState,
+    file: &str,
     diagnostics: Vec<crate::packages::Diagnostic>,
-) {
+) -> bool {
+    if !app.open_tabs.iter().any(|tab| {
+        tab.path
+            .as_deref()
+            .unwrap_or_else(|| Path::new(&tab.label))
+            .display()
+            .to_string()
+            == file
+    }) {
+        return false;
+    }
     app.show_panel = true;
     app.active_panel = PanelTab::Problems;
-    app.problems = diagnostics;
+    replace_diagnostics_for_phase(
+        app,
+        file,
+        crate::packages::DiagnosticPhase::Compile,
+        diagnostics,
+    );
     app.status_message = None;
+    true
 }
 
-fn focus_first_compiler_error(app: &mut AppState) {
+fn replace_diagnostics_for_phase(
+    app: &mut AppState,
+    file: &str,
+    phase: crate::packages::DiagnosticPhase,
+    mut diagnostics: Vec<crate::packages::Diagnostic>,
+) {
+    app.problems
+        .retain(|diagnostic| diagnostic.file != file || diagnostic.phase != phase);
+    for diagnostic in &mut diagnostics {
+        diagnostic.file = file.to_string();
+        diagnostic.phase = phase;
+    }
+    app.problems.extend(diagnostics);
+}
+
+fn clear_file_diagnostics(app: &mut AppState, file: &str) {
+    app.problems.retain(|diagnostic| diagnostic.file != file);
+}
+
+fn focus_first_compiler_error(app: &mut AppState, file: &str) {
     let Some(diagnostic) = app
         .problems
         .iter()
-        .find(|diagnostic| diagnostic.severity == "ERROR")
+        .find(|diagnostic| diagnostic.file == file && diagnostic.severity == "ERROR")
     else {
         return;
     };
@@ -1164,11 +1216,26 @@ fn refresh_completions(app: &mut AppState) {
 
 fn refresh_diagnostics(app: &mut AppState) {
     let Some(tab) = app.open_tabs.get(app.active_tab_index) else {
-        app.problems.clear();
         return;
     };
     let path = tab.path.as_deref().unwrap_or_else(|| Path::new(&tab.label));
-    app.problems = app.packages.diagnostics_for_path(path, &app.editor.text());
+    let file = path.display().to_string();
+    let diagnostics = app.packages.diagnostics_for_path(path, &app.editor.text());
+    for phase in [
+        crate::packages::DiagnosticPhase::Syntax,
+        crate::packages::DiagnosticPhase::Compile,
+    ] {
+        replace_diagnostics_for_phase(
+            app,
+            &file,
+            phase,
+            diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.phase == phase)
+                .cloned()
+                .collect(),
+        );
+    }
 }
 
 fn is_java_identifier_part(character: char) -> bool {
@@ -1546,6 +1613,7 @@ fn expand_folder_path(nodes: &mut [FileNode], target: &Path) {
 }
 
 fn close_deleted_file_tabs(app: &mut AppState, path: &Path) {
+    clear_file_diagnostics(app, &path.display().to_string());
     let active_index = app.active_tab_index;
     let removed_before_active = app
         .open_tabs
@@ -1581,7 +1649,8 @@ fn close_deleted_file_tabs(app: &mut AppState, path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::{
-        SidebarItem, build_file_nodes, create_file_in_folder, refresh_completions, update,
+        SidebarItem, build_file_nodes, create_file_in_folder, refresh_completions,
+        refresh_diagnostics, update,
     };
     use crate::{
         app::{
@@ -1808,6 +1877,44 @@ mod tests {
         assert!(app.problems.iter().any(|diagnostic| {
             diagnostic.severity == "ERROR" && diagnostic.message.contains("missingMethod")
         }));
+    }
+
+    #[test]
+    fn fixing_java_syntax_replaces_the_file_syntax_diagnostic() {
+        let path = PathBuf::from("Main.java");
+        let mut tab = OpenTab::new(path.clone());
+        tab.set_content("class Main {".to_string());
+        let mut app = AppState::default();
+        app.open_tabs.push(tab);
+        app.active_file_path = Some(path);
+        app.editor = iced::widget::text_editor::Content::with_text("class Main {");
+
+        refresh_diagnostics(&mut app);
+        assert_eq!(app.problems.len(), 1);
+        assert_eq!(
+            app.problems[0].phase,
+            crate::packages::DiagnosticPhase::Syntax
+        );
+
+        app.editor = iced::widget::text_editor::Content::with_text("class Main {}");
+        refresh_diagnostics(&mut app);
+        assert!(app.problems.is_empty());
+    }
+
+    #[test]
+    fn closing_a_tab_clears_diagnostics_for_its_file_only() {
+        let path = PathBuf::from("Main.java");
+        let mut tab = OpenTab::new(path.clone());
+        tab.set_content("class Main {".to_string());
+        let mut app = AppState::default();
+        app.open_tabs.push(tab);
+        app.active_file_path = Some(path);
+        app.editor = iced::widget::text_editor::Content::with_text("class Main {");
+        refresh_diagnostics(&mut app);
+        assert_eq!(app.problems.len(), 1);
+
+        let _ = update(&mut app, Message::CloseTab(0));
+        assert!(app.problems.is_empty());
     }
 
     #[test]
@@ -2109,7 +2216,7 @@ mod tests {
         let broken_source = source_dir.path().join("Broken.java");
         std::fs::write(
             &broken_source,
-            "public class Broken { public static void main(String[] args) { int value = ; } }\n",
+            "public class Broken { public static void main(String[] args) { int value = \"bad\"; } }\n",
         )
         .expect("write invalid Java source");
         let failed_compile = compile_sources_with_java(&java, std::slice::from_ref(&broken_source))
@@ -2118,12 +2225,19 @@ mod tests {
             parse_diagnostics(&failed_compile.stdout).expect("parse compiler diagnostics");
 
         let mut app = AppState::default();
+        let mut tab = OpenTab::new(broken_source.clone());
+        tab.set_content(
+            "public class Broken { public static void main(String[] args) { int value = \"bad\"; } }\n"
+                .to_string(),
+        );
+        app.open_tabs.push(tab);
         app.editor = iced::widget::text_editor::Content::with_text(
-            "public class Broken { public static void main(String[] args) { int value = ; } }\n",
+            "public class Broken { public static void main(String[] args) { int value = \"bad\"; } }\n",
         );
         let task = update(
             &mut app,
             Message::RunCompilationCompleted(Ok(crate::app::message::RunCompilation {
+                file: broken_source.display().to_string(),
                 diagnostics,
                 output: Arc::new(failed_compile),
                 java_executable: java.clone(),
@@ -2138,28 +2252,33 @@ mod tests {
         assert_eq!(app.problems[0].line, 1);
         assert!(app.problems[0].column > 0);
         assert_eq!(app.problems[0].severity, "ERROR");
+        assert_eq!(
+            app.problems[0].phase,
+            crate::packages::DiagnosticPhase::Compile
+        );
         assert!(!app.problems[0].message.is_empty());
         assert_eq!(app.editor.cursor().position.line, 0);
         assert!(app.editor.cursor().selection.is_none());
         assert!(app.terminal_parser.screen().contents().trim().is_empty());
 
-        let valid_source = source_dir.path().join("Main.java");
         std::fs::write(
-            &valid_source,
-            "public class Main { public static void main(String[] args) { System.out.println(\"run output\"); } }\n",
+            &broken_source,
+            "public class Broken { public static void main(String[] args) { int value = 1; } }\n",
         )
-        .expect("write valid Java source");
+        .expect("write fixed Java source");
         let successful_compile =
-            compile_sources_with_java(&java, &[valid_source]).expect("compile valid Java source");
+            compile_sources_with_java(&java, std::slice::from_ref(&broken_source))
+                .expect("compile fixed Java source");
         let diagnostics =
             parse_diagnostics(&successful_compile.stdout).expect("parse compiler diagnostics");
         let task = update(
             &mut app,
             Message::RunCompilationCompleted(Ok(crate::app::message::RunCompilation {
+                file: broken_source.display().to_string(),
                 diagnostics,
                 output: Arc::new(successful_compile),
                 java_executable: java,
-                main_class: "Main".to_string(),
+                main_class: "Broken".to_string(),
             })),
         );
         assert!(task.units() > 0);

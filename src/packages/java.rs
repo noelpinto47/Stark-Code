@@ -121,14 +121,34 @@ pub struct Diagnostic {
     pub line: i64,
     pub column: i64,
     pub severity: String,
+    #[serde(skip)]
+    pub phase: DiagnosticPhase,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticPhase {
+    Syntax,
+    Compile,
+    Runtime,
+}
+
+impl Default for DiagnosticPhase {
+    fn default() -> Self {
+        Self::Compile
+    }
 }
 
 pub fn parse_diagnostics(stdout: &str) -> Result<Vec<Diagnostic>, serde_json::Error> {
     stdout
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .map(serde_json::from_str)
+        .map(|line| {
+            serde_json::from_str(line).map(|mut diagnostic: Diagnostic| {
+                diagnostic.phase = DiagnosticPhase::Compile;
+                diagnostic
+            })
+        })
         .collect()
 }
 
@@ -333,6 +353,7 @@ fn java_diagnostics(grammar: &tree_sitter::Language, source: &str, file: &str) -
                 file,
                 node,
                 "ERROR",
+                DiagnosticPhase::Syntax,
                 "Incomplete or invalid Java syntax".to_string(),
             )]
         });
@@ -365,6 +386,7 @@ fn java_diagnostics(grammar: &tree_sitter::Language, source: &str, file: &str) -
                 file,
                 *node,
                 "ERROR",
+                DiagnosticPhase::Compile,
                 format!("Variable '{name}' is not declared"),
             )
         })
@@ -388,6 +410,7 @@ fn java_diagnostics(grammar: &tree_sitter::Language, source: &str, file: &str) -
                 file,
                 node,
                 "WARNING",
+                DiagnosticPhase::Compile,
                 format!("Variable '{name}' is never used"),
             )
         })
@@ -443,6 +466,7 @@ fn collect_undeclared_methods(
             file,
             name,
             "ERROR",
+            DiagnosticPhase::Compile,
             format!("Method '{name_text}' is not declared"),
         ));
     }
@@ -572,6 +596,7 @@ fn diagnostic_at(
     file: &str,
     node: tree_sitter::Node<'_>,
     severity: &str,
+    phase: DiagnosticPhase,
     message: String,
 ) -> Diagnostic {
     let position = node.start_position();
@@ -580,6 +605,7 @@ fn diagnostic_at(
         line: position.row as i64 + 1,
         column: position.column as i64 + 1,
         severity: severity.to_string(),
+        phase,
         message,
     }
 }
@@ -932,7 +958,7 @@ fn parse_javac_version(stdout: &str) -> Option<(String, Vec<u64>)> {
 #[cfg(test)]
 mod tests {
     use super::{JavaPackage, java_file_template, parse_javac_version};
-    use crate::packages::{CompletionKind, Package};
+    use crate::packages::{CompletionKind, DiagnosticPhase, Package};
     use std::fs;
     use std::path::Path;
 
@@ -1051,6 +1077,7 @@ mod tests {
 
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].severity, "ERROR");
+        assert_eq!(diagnostics[0].phase, DiagnosticPhase::Syntax);
         assert_eq!(diagnostics[0].message, "Incomplete or invalid Java syntax");
     }
 
