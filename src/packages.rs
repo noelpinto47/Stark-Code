@@ -1,4 +1,5 @@
 mod java;
+mod java_flow;
 
 use std::path::Path;
 
@@ -36,6 +37,47 @@ pub struct CompletionSuggestion {
     pub label: String,
     pub insert_text: String,
     pub kind: CompletionKind,
+}
+
+/// Role a node plays in a derived control-flow graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowNodeKind {
+    Entry,
+    Exit,
+    Statement,
+    Branch,
+    Loop,
+    Return,
+    Throw,
+    Try,
+    Switch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowNode {
+    pub id: usize,
+    pub label: String,
+    pub kind: FlowNodeKind,
+    /// 1-based line in the source file.
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowEdge {
+    pub from: usize,
+    pub to: usize,
+    /// Optional edge annotation such as `true`, `false` or a `case` label.
+    pub label: Option<String>,
+}
+
+/// Control-flow graph derived from a single method or constructor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MethodFlow {
+    pub name: String,
+    /// 1-based line where the declaration starts.
+    pub line: usize,
+    pub nodes: Vec<FlowNode>,
+    pub edges: Vec<FlowEdge>,
 }
 
 pub trait Package {
@@ -91,6 +133,12 @@ pub trait Package {
     }
 
     fn diagnostics(&self, _source: &str, _file: &str) -> Vec<Diagnostic> {
+        Vec::new()
+    }
+
+    /// Derived control-flow graphs for every method and constructor in the
+    /// source. Purely derived from the syntax tree; never authored by hand.
+    fn flowgraphs(&self, _source: &str, _file: &str) -> Vec<MethodFlow> {
         Vec::new()
     }
 }
@@ -299,6 +347,26 @@ impl PackageRegistry {
                 entry
                     .package
                     .diagnostics(source, &path.display().to_string())
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn flowgraphs_for_path(&self, path: &Path, source: &str) -> Vec<MethodFlow> {
+        let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+            return Vec::new();
+        };
+        self.enabled_entries()
+            .find(|entry| {
+                entry
+                    .package
+                    .file_extensions()
+                    .iter()
+                    .any(|supported| supported.eq_ignore_ascii_case(extension))
+            })
+            .map(|entry| {
+                entry
+                    .package
+                    .flowgraphs(source, &path.display().to_string())
             })
             .unwrap_or_default()
     }

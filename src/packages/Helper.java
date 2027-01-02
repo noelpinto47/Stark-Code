@@ -3,8 +3,13 @@ import java.util.*;
 
 public class Helper {
     public static void main(String[] args) throws Exception {
-        String outDir = args[args.length - 1];
-        List<String> files = Arrays.asList(args).subList(0, args.length - 1);
+        if (args.length < 2) {
+            System.err.println("usage: Helper <output-dir> <source-path> <files...>");
+            System.exit(2);
+        }
+        String outDir = args[0];
+        String sourcePath = args[1];
+        List<String> files = Arrays.asList(args).subList(2, args.length);
 
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
@@ -16,8 +21,14 @@ public class Helper {
         StandardJavaFileManager fm = compiler.getStandardFileManager(diagnostics, null, null);
         Iterable<? extends JavaFileObject> units = fm.getJavaFileObjectsFromStrings(files);
 
+        List<String> options = new ArrayList<>(List.of("-d", outDir));
+        if (!sourcePath.isEmpty()) {
+            options.add("-sourcepath");
+            options.add(sourcePath);
+        }
+
         JavaCompiler.CompilationTask task = compiler.getTask(
-            null, fm, diagnostics, List.of("-d", outDir), null, units);
+            null, fm, diagnostics, options, null, units);
         task.call();
 
         for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
@@ -41,8 +52,8 @@ public class Helper {
                 endColumn = end[1];
             }
             System.out.printf(
-                "{\"file\":\"%s\",\"line\":%d,\"column\":%d,\"endLine\":%d,\"endColumn\":%d,\"severity\":\"%s\",\"message\":%s}%n",
-                d.getSource() == null ? "" : d.getSource().getName(),
+                "{\"file\":%s,\"line\":%d,\"column\":%d,\"endLine\":%d,\"endColumn\":%d,\"severity\":\"%s\",\"message\":%s}%n",
+                d.getSource() == null ? "\"\"" : jsonString(d.getSource().getName()),
                 line, column, endLine, endColumn, d.getKind(),
                 jsonString(d.getMessage(null)));
         }

@@ -4,14 +4,17 @@ use std::sync::{Arc, Mutex};
 use iced::widget::text_editor;
 use iced_highlighter::Settings as HighlightSettings;
 
+use crate::config::PersistedSettings;
 use crate::extensions::Extension;
 use crate::highlight::default_settings;
 use crate::models::file_tree::FileNode;
 use crate::models::open_tab::OpenTab;
-use crate::packages::{CompletionSuggestion, Diagnostic, PackageRegistry};
+use crate::packages::{CompletionSuggestion, Diagnostic, MethodFlow, PackageRegistry};
 use crate::widgets::sidebar::SidebarItem;
 
 const INITIAL_SIDEBAR_WIDTH: f32 = 184.0;
+const MIN_EDITOR_FONT_SIZE: u16 = 10;
+const MAX_EDITOR_FONT_SIZE: u16 = 28;
 const INITIAL_PANEL_HEIGHT: f32 = 166.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +23,7 @@ pub enum PanelTab {
     Output,
     DebugConsole,
     Terminal,
+    LogicGraph,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +46,33 @@ pub enum ExplorerDialogKind {
     CreateFile { parent: PathBuf },
     RenameFile { path: PathBuf },
     DeleteFile { path: PathBuf },
+}
+
+/// Keyboard shortcuts that work regardless of which widget has focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    Save,
+    SaveAs,
+    OpenFile,
+    NewFile,
+    RunJava,
+    CloseTab,
+}
+
+/// What happens when the user confirms a [`ConfirmDialog`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfirmAction {
+    CloseTab(usize),
+    CloseWindow,
+}
+
+/// A modal question with a confirm and a cancel button.
+#[derive(Debug, Clone)]
+pub struct ConfirmDialog {
+    pub title: String,
+    pub message: String,
+    pub confirm_label: String,
+    pub action: ConfirmAction,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +121,7 @@ pub struct AppState {
     pub explorer_pointer: (f32, f32),
     pub explorer_context_menu: Option<ExplorerContextMenu>,
     pub explorer_dialog: Option<ExplorerDialog>,
+    pub confirm_dialog: Option<ConfirmDialog>,
     pub selected_package: Option<String>,
     pub extensions: Vec<Extension>,
     pub search_query: String,
@@ -115,17 +147,46 @@ pub struct AppState {
     pub resource_processes: Vec<ProcessUsage>,
     pub completion_suggestions: Vec<CompletionSuggestion>,
     pub completion_prefix_len: usize,
+    // Derived logic graph for the active file
+    pub method_flows: Vec<MethodFlow>,
+    pub selected_flow_method: usize,
 }
 
 impl AppState {
     pub fn has_workspace_or_open_file(&self) -> bool {
         self.workspace_root.is_some() || !self.open_tabs.is_empty()
     }
+
+    /// Apply stored preferences on top of the defaults.
+    pub fn apply_persisted(&mut self, settings: &PersistedSettings) {
+        if let Some(font_size) = settings.editor_font_size {
+            self.editor_font_size = font_size.clamp(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE);
+        }
+        if let Some(word_wrap) = settings.editor_word_wrap {
+            self.editor_word_wrap = word_wrap;
+        }
+        if let Some(enabled) = settings.java_enabled {
+            self.packages.set_enabled("java", enabled);
+        }
+        if let Some(toolchain) = settings.java_toolchain.as_deref() {
+            self.packages.select_toolchain("java", toolchain);
+        }
+    }
+
+    /// Snapshot of the preferences that are written to disk.
+    pub fn persisted_snapshot(&self) -> PersistedSettings {
+        PersistedSettings {
+            editor_font_size: Some(self.editor_font_size),
+            editor_word_wrap: Some(self.editor_word_wrap),
+            java_enabled: Some(self.packages.is_enabled("java")),
+            java_toolchain: self.packages.active_toolchain("java"),
+        }
+    }
 }
 
 impl Default for AppState {
     fn default() -> Self {
-        Self {
+        let mut app = Self {
             editor: text_editor::Content::new(),
             editor_undo: Vec::new(),
             editor_redo: Vec::new(),
@@ -156,6 +217,7 @@ impl Default for AppState {
             explorer_pointer: (0.0, 0.0),
             explorer_context_menu: None,
             explorer_dialog: None,
+            confirm_dialog: None,
             selected_package: Some("java".to_string()),
             extensions: Vec::new(),
             search_query: String::new(),
@@ -178,7 +240,13 @@ impl Default for AppState {
             resource_processes: Vec::new(),
             completion_suggestions: Vec::new(),
             completion_prefix_len: 0,
+            method_flows: Vec::new(),
+            selected_flow_method: 0,
+        };
+        if !cfg!(test) {
+            app.apply_persisted(&crate::config::load());
         }
+        app
     }
 }
 

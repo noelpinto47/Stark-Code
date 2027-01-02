@@ -9,7 +9,7 @@ use iced::{Size, Theme, window};
 pub fn run() -> iced::Result {
     let icon = window::icon::from_file_data(include_bytes!("../../assets/icon.png"), None)
         .expect("failed to load application icon");
-    let mut window_settings = window::Settings {
+    let window_settings = window::Settings {
         icon: Some(icon),
         decorations: cfg!(target_os = "macos"),
         transparent: !cfg!(target_os = "macos"),
@@ -19,11 +19,13 @@ pub fn run() -> iced::Result {
     };
 
     #[cfg(target_os = "macos")]
-    {
-        window_settings.platform_specific.title_hidden = true;
-        window_settings.platform_specific.titlebar_transparent = true;
-        window_settings.platform_specific.fullsize_content_view = true;
-    }
+    let window_settings = {
+        let mut settings = window_settings;
+        settings.platform_specific.title_hidden = true;
+        settings.platform_specific.titlebar_transparent = true;
+        settings.platform_specific.fullsize_content_view = true;
+        settings
+    };
 
     iced::application(state::AppState::default, update::update, view::view)
         .title("Stark Code")
@@ -32,11 +34,13 @@ pub fn run() -> iced::Result {
                 subscription::terminal_subscription(state.workspace_root.clone()),
                 subscription::window_resize_subscription(),
             ];
-            if state.show_panel
+            let terminal_has_keyboard = state.show_panel
                 && state.active_panel == state::PanelTab::Terminal
-                && state.terminal_writer.is_some()
-            {
+                && state.terminal_writer.is_some();
+            if terminal_has_keyboard {
                 subscriptions.push(subscription::terminal_input_subscription());
+            } else {
+                subscriptions.push(subscription::shortcut_subscription());
             }
             if state.sidebar_open
                 && state.selected_sidebar == crate::widgets::sidebar::SidebarItem::Resources
@@ -54,6 +58,7 @@ pub fn run() -> iced::Result {
         .font(include_bytes!("../../assets/fonts/SourceCodePro-Regular.otf").as_slice())
         .default_font(iced::Font::with_name("Source Sans 3"))
         .theme(app_theme)
+        .exit_on_close_request(false)
         .run()
 }
 

@@ -175,15 +175,17 @@ fn section_content(app: &AppState) -> Element<'static, Message> {
             )
         }
         SettingsSection::Appearance => {
-            let cards = matches_query(&app.settings_search, "color theme", "dark interface")
-                .then(|| {
+            let cards = if matches_query(&app.settings_search, "color theme", "dark interface") {
+                {
                     vec![preference_card(
                         "Color theme",
                         "Stark Code currently uses its dark theme.",
                         theme_preview(),
                     )]
-                })
-                .unwrap_or_default();
+                }
+            } else {
+                Default::default()
+            };
             (
                 "Appearance",
                 "Choose the look and feel of your workspace.",
@@ -191,8 +193,8 @@ fn section_content(app: &AppState) -> Element<'static, Message> {
             )
         }
         SettingsSection::Workspace => {
-            let cards = matches_query(&app.settings_search, "workspace folder", "open folder")
-                .then(|| {
+            let cards = if matches_query(&app.settings_search, "workspace folder", "open folder") {
+                {
                     let description = app
                         .workspace_root
                         .as_ref()
@@ -203,8 +205,10 @@ fn section_content(app: &AppState) -> Element<'static, Message> {
                         description,
                         action_control("Open Folder", Message::OpenFolderClicked),
                     )]
-                })
-                .unwrap_or_default();
+                }
+            } else {
+                Default::default()
+            };
             (
                 "Workspace",
                 "Manage the folder you are currently working in.",
@@ -396,7 +400,7 @@ fn control_button(
         background: Some(
             if accent {
                 if status == button::Status::Hovered {
-                    theme::ACCENT
+                    theme::ACCENT_HOVER
                 } else {
                     theme::ACCENT
                 }

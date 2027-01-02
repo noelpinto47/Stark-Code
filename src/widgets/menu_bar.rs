@@ -50,9 +50,9 @@ pub fn view(app: &AppState) -> Element<'_, Message> {
             .height(Length::Fill)
             .center_y(Length::Fill),
     ]
-        .spacing(7)
-        .height(Length::Fill)
-        .align_y(alignment::Vertical::Center);
+    .spacing(7)
+    .height(Length::Fill)
+    .align_y(alignment::Vertical::Center);
 
     let drag_region = mouse_area(
         container(text(breadcrumb).size(12).color(theme::TEXT_MUTED))
@@ -146,7 +146,7 @@ pub fn new_file_dropdown(app: &AppState) -> Element<'_, Message> {
     for entry in app.packages.enabled_entries() {
         items = items.push(dropdown_button(
             entry.package.file_icon(),
-            &format!("New {} File", entry.name),
+            format!("New {} File", entry.name),
             Message::NewPackageFile(entry.package.id().to_string()),
         ));
     }
@@ -170,48 +170,6 @@ pub fn new_file_dropdown(app: &AppState) -> Element<'_, Message> {
             snap: false,
         })
         .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{breadcrumb_text, java_run_available};
-    use crate::app::state::AppState;
-    use std::path::PathBuf;
-
-    #[test]
-    fn breadcrumb_without_workspace_shows_only_the_active_file() {
-        let breadcrumb = breadcrumb_text(None, "Untitled-1.java");
-
-        assert_eq!(breadcrumb, "Untitled-1.java");
-        assert!(
-            !breadcrumb
-                .split(" / ")
-                .any(|segment| segment == "Open Folder")
-        );
-    }
-
-    #[test]
-    fn breadcrumb_with_workspace_keeps_the_folder_prefix() {
-        assert_eq!(
-            breadcrumb_text(Some("Lab1"), "Main.java"),
-            "Lab1 / Main.java"
-        );
-    }
-
-    #[test]
-    fn run_button_requires_an_active_java_file_and_enabled_package() {
-        let mut app = AppState::default();
-        assert!(!java_run_available(&app));
-
-        app.active_file_path = Some(PathBuf::from("Main.java"));
-        assert_eq!(
-            java_run_available(&app),
-            app.packages.compiler_executable("java").is_some()
-        );
-
-        app.packages.set_enabled("java", false);
-        assert!(!java_run_available(&app));
-    }
 }
 
 // ── Traffic light ─────────────────────────────────────────────────────────────
@@ -394,4 +352,46 @@ fn separator() -> iced::widget::Container<'static, Message> {
             shadow: Shadow::default(),
             snap: false,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{breadcrumb_text, java_run_available};
+    use crate::app::state::AppState;
+    use std::path::PathBuf;
+
+    #[test]
+    fn breadcrumb_without_workspace_shows_only_the_active_file() {
+        let breadcrumb = breadcrumb_text(None, "Untitled-1.java");
+
+        assert_eq!(breadcrumb, "Untitled-1.java");
+        assert!(
+            !breadcrumb
+                .split(" / ")
+                .any(|segment| segment == "Open Folder")
+        );
+    }
+
+    #[test]
+    fn breadcrumb_with_workspace_keeps_the_folder_prefix() {
+        assert_eq!(
+            breadcrumb_text(Some("Lab1"), "Main.java"),
+            "Lab1 / Main.java"
+        );
+    }
+
+    #[test]
+    fn run_button_requires_an_active_java_file_and_enabled_package() {
+        let mut app = AppState::default();
+        assert!(!java_run_available(&app));
+
+        app.active_file_path = Some(PathBuf::from("Main.java"));
+        assert_eq!(
+            java_run_available(&app),
+            app.packages.compiler_executable("java").is_some()
+        );
+
+        app.packages.set_enabled("java", false);
+        assert!(!java_run_available(&app));
+    }
 }

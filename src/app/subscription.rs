@@ -1,5 +1,5 @@
 use crate::app::message::{Message, PtyHandle, WriterHandle};
-use crate::app::state::ProcessUsage;
+use crate::app::state::{ProcessUsage, Shortcut};
 use crate::packages::CompilationOutput;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, StreamExt};
@@ -20,6 +20,48 @@ pub fn terminal_subscription(workspace_root: Option<PathBuf>) -> Subscription<Me
 
 pub fn terminal_input_subscription() -> Subscription<Message> {
     iced::event::listen_with(terminal_key_event)
+}
+
+/// Application-wide keyboard shortcuts that fire when no focused widget has
+/// consumed the key event.
+pub fn shortcut_subscription() -> Subscription<Message> {
+    iced::event::listen_with(shortcut_key_event)
+}
+
+fn shortcut_key_event(
+    event: iced::Event,
+    status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    if status != iced::event::Status::Ignored {
+        return None;
+    }
+
+    let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+        key,
+        physical_key,
+        modifiers,
+        ..
+    }) = event
+    else {
+        return None;
+    };
+
+    if !modifiers.command() {
+        return None;
+    }
+
+    let character = key.to_latin(physical_key)?.to_ascii_lowercase();
+    let shortcut = match character {
+        's' if modifiers.shift() => Shortcut::SaveAs,
+        's' => Shortcut::Save,
+        'o' => Shortcut::OpenFile,
+        'n' => Shortcut::NewFile,
+        'r' => Shortcut::RunJava,
+        'w' => Shortcut::CloseTab,
+        _ => return None,
+    };
+    Some(Message::Shortcut(shortcut))
 }
 
 fn terminal_key_event(
@@ -184,6 +226,9 @@ fn sidebar_resize_event(
             Some(Message::LayoutResizeFinished)
         }
         iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::LayoutResizeFinished),
+        iced::Event::Window(iced::window::Event::CloseRequested) => {
+            Some(Message::WindowCloseRequested)
+        }
         _ => None,
     }
 }
@@ -384,10 +429,10 @@ fn shell_command(shell: String, workspace_root: Option<&Path>) -> CommandBuilder
 mod tests {
     use super::{
         PtyShutdownGuard, application_processes, java_process_stream, pty_stream, shell_command,
-        terminal_input_for_key,
+        shortcut_key_event, terminal_input_for_key,
     };
     use crate::app::message::Message;
-    use crate::app::state::AppState;
+    use crate::app::state::{AppState, Shortcut};
     use crate::app::update::update;
     use crate::packages::{JavaPackage, Package, compile_sources_with_java};
     use iced::futures::StreamExt;
@@ -432,10 +477,7 @@ mod tests {
         let workspace_root = Path::new("/workspace/project");
         let command = shell_command("/bin/sh".to_string(), Some(workspace_root));
 
-        assert_eq!(
-            command.get_cwd().map(|cwd| Path::new(cwd)),
-            Some(workspace_root)
-        );
+        assert_eq!(command.get_cwd().map(Path::new), Some(workspace_root));
     }
 
     #[test]
@@ -494,6 +536,10 @@ mod tests {
             .expect("spawn shell on PTY");
         let mut writer = pair.master.take_writer().expect("take PTY writer");
         let mut reader = pair.master.try_clone_reader().expect("clone PTY reader");
+        // Close our copy of the slave end so the master reader sees EOF once
+        // the shell exits; otherwise this test blocks forever.
+        drop(pair.slave);
+        drop(pair.master);
 
         writer
             .write_all(b"tty\nexit\n")
@@ -526,7 +572,8 @@ mod tests {
             "public class Main { public static void main(String[] args) throws Exception { System.out.println(\"first\"); Thread.sleep(1600L); System.err.println(\"second\"); } }\n",
         )
         .expect("write Java source");
-        let compilation = compile_sources_with_java(&java, &[source]).expect("compile Java source");
+        let compilation =
+            compile_sources_with_java(&java, &[source], None).expect("compile Java source");
         assert!(compilation.status.success(), "{}", compilation.stderr);
         assert!(compilation.stdout.is_empty(), "{}", compilation.stdout);
         assert!(compilation.output_dir.join("Main.class").is_file());
@@ -754,5 +801,48 @@ mod tests {
                 .write_all(b"exit\n")
                 .expect("close shell");
         }
+    }
+
+    #[test]
+    fn shortcut_events_map_command_keys_and_ignore_other_events() {
+        let key_event = |character: &'static str, modifiers: Modifiers| {
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: Key::Character(character.into()),
+                modified_key: Key::Character(character.into()),
+                physical_key: iced::keyboard::key::Physical::Unidentified(
+                    iced::keyboard::key::NativeCode::Unidentified,
+                ),
+                location: iced::keyboard::Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            })
+        };
+        let with_status = |character, modifiers, status| {
+            shortcut_key_event(
+                key_event(character, modifiers),
+                status,
+                iced::window::Id::unique(),
+            )
+        };
+
+        assert!(matches!(
+            with_status("s", Modifiers::COMMAND, iced::event::Status::Ignored),
+            Some(Message::Shortcut(Shortcut::Save))
+        ));
+        assert!(matches!(
+            with_status(
+                "S",
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                iced::event::Status::Ignored
+            ),
+            Some(Message::Shortcut(Shortcut::SaveAs))
+        ));
+        assert!(matches!(
+            with_status("w", Modifiers::COMMAND, iced::event::Status::Ignored),
+            Some(Message::Shortcut(Shortcut::CloseTab))
+        ));
+        assert!(with_status("s", Modifiers::empty(), iced::event::Status::Ignored).is_none());
+        assert!(with_status("s", Modifiers::COMMAND, iced::event::Status::Captured).is_none());
     }
 }

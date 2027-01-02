@@ -154,8 +154,11 @@ fn context_menu(menu: &crate::app::state::ExplorerContextMenu) -> Element<'_, Me
         .into()
 }
 
-fn context_action(label: &'static str, message: Message) -> iced::widget::Button<'static, Message> {
-    button(text(label).size(12).color(theme::TEXT))
+fn context_action(
+    label: impl Into<String>,
+    message: Message,
+) -> iced::widget::Button<'static, Message> {
+    button(text(label.into()).size(12).color(theme::TEXT))
         .width(Length::Fill)
         .on_press(message)
         .padding([6, 9])
@@ -170,6 +173,44 @@ fn context_action(label: &'static str, message: Message) -> iced::widget::Button
             shadow: Shadow::default(),
             snap: false,
         })
+}
+
+pub fn confirm_dialog(app: &AppState) -> Element<'_, Message> {
+    let Some(dialog) = app.confirm_dialog.as_ref() else {
+        return Space::new().into();
+    };
+
+    let content = column![
+        text(&dialog.title).size(17).color(theme::TEXT),
+        text(&dialog.message).size(12).color(theme::TEXT_MUTED),
+        row![
+            Space::new().width(Length::Fill),
+            context_action("Cancel", Message::ConfirmCancel),
+            context_action(dialog.confirm_label.clone(), Message::ConfirmAccept),
+        ]
+        .spacing(6),
+    ]
+    .spacing(12);
+
+    container(content)
+        .width(Length::Fixed(360.0))
+        .padding(18)
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(Background::Color(theme::SURFACE)),
+            border: Border {
+                width: 1.0,
+                radius: 8.0.into(),
+                color: PANEL_BORDER,
+            },
+            shadow: Shadow {
+                color: Color::from_rgba8(0, 0, 0, 0.35),
+                offset: iced::Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
+            },
+            snap: false,
+            text_color: Some(theme::TEXT),
+        })
+        .into()
 }
 
 pub fn explorer_dialog(app: &AppState) -> Element<'_, Message> {
