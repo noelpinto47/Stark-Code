@@ -18,6 +18,14 @@ const LABEL_LIMIT: usize = 42;
 
 type Ports = Vec<(usize, Option<String>)>;
 
+/// How the leaf of a ternary or switch expression leaves the flow: a normal
+/// statement that continues with the next node, or a return that ends it.
+#[derive(Clone, Copy)]
+enum LeafStyle {
+    Statement,
+    Return,
+}
+
 /// Derive one flow graph per method and constructor in `source`.
 pub fn method_flows(grammar: &tree_sitter::Language, source: &str) -> Vec<MethodFlow> {
     let mut parser = tree_sitter::Parser::new();
@@ -171,8 +179,10 @@ impl<'a> FlowBuilder<'a> {
             "do_statement" => self.build_do(node, pending),
             "switch_expression" | "switch_statement" => self.build_switch(node, pending),
             "try_statement" | "try_with_resources_statement" => self.build_try(node, pending),
-            "return_statement" => self.build_terminator(node, pending, FlowNodeKind::Return),
+            "return_statement" => self.build_return(node, pending),
             "throw_statement" => self.build_terminator(node, pending, FlowNodeKind::Throw),
+            "expression_statement" => self.build_expression_statement(node, pending),
+            "local_variable_declaration" => self.build_local_variable(node, pending),
             "break_statement" => {
                 let id = self.add_node("break", FlowNodeKind::Statement, node);
                 self.attach(&pending, id);
@@ -233,6 +243,205 @@ impl<'a> FlowBuilder<'a> {
         self.attach(&pending, id);
         self.edge(id, self.exit, None);
         Vec::new()
+    }
+
+    fn build_return(&mut self, node: Node<'_>, pending: Ports) -> Ports {
+        if let Some(value) = first_named_child(node)
+            && is_decision_kind(value.kind())
+        {
+            return self.build_decision(value, pending, "return ", LeafStyle::Return);
+        }
+        self.build_terminator(node, pending, FlowNodeKind::Return)
+    }
+
+    fn build_expression_statement(&mut self, node: Node<'_>, pending: Ports) -> Ports {
+        if let Some(expr) = first_named_child(node) {
+            if is_decision_kind(expr.kind()) {
+                return self.build_decision(expr, pending, "", LeafStyle::Statement);
+            }
+            if expr.kind() == "assignment_expression"
+                && let Some(right) = expr.child_by_field_name("right")
+                && is_decision_kind(right.kind())
+            {
+                let target = self.describe(expr.child_by_field_name("left"));
+                return self.build_decision(
+                    right,
+                    pending,
+                    &format!("{target} = "),
+                    LeafStyle::Statement,
+                );
+            }
+        }
+        self.build_simple(node, pending)
+    }
+
+    fn build_local_variable(&mut self, node: Node<'_>, pending: Ports) -> Ports {
+        let mut cursor = node.walk();
+        let declarators: Vec<Node<'_>> = node
+            .children_by_field_name("declarator", &mut cursor)
+            .collect();
+        if let [declarator] = declarators.as_slice()
+            && let Some(value) = declarator.child_by_field_name("value")
+            && is_decision_kind(value.kind())
+        {
+            let type_text = self.describe(node.child_by_field_name("type"));
+            let name = self.describe(declarator.child_by_field_name("name"));
+            let prefix = if type_text.is_empty() {
+                format!("{name} = ")
+            } else {
+                format!("{type_text} {name} = ")
+            };
+            return self.build_decision(value, pending, &prefix, LeafStyle::Statement);
+        }
+        self.build_simple(node, pending)
+    }
+
+    /// Build a value expression that contains a decision: a ternary or a
+    /// switch expression. Every leaf is labelled with `prefix` plus the leaf
+    /// expression, so `flag ? a : b` inside a return shows `return a` and
+    /// `return b` as its two outcomes.
+    fn build_decision(
+        &mut self,
+        expr: Node<'_>,
+        pending: Ports,
+        prefix: &str,
+        style: LeafStyle,
+    ) -> Ports {
+        match expr.kind() {
+            "ternary_expression" => self.build_ternary(expr, pending, prefix, style),
+            "switch_expression" | "switch_statement" => {
+                self.build_switch_expression(expr, pending, prefix, style)
+            }
+            _ => self.build_leaf(expr, pending, prefix, style),
+        }
+    }
+
+    fn build_ternary(
+        &mut self,
+        node: Node<'_>,
+        pending: Ports,
+        prefix: &str,
+        style: LeafStyle,
+    ) -> Ports {
+        let condition = strip_outer_parens(self.describe(node.child_by_field_name("condition")));
+        let branch = self.add_node(
+            &format!("{prefix}{condition} ?"),
+            FlowNodeKind::Branch,
+            node,
+        );
+        self.attach(&pending, branch);
+        let mut ports = Vec::new();
+        match node.child_by_field_name("consequence") {
+            Some(consequence) => ports.extend(self.build_decision(
+                consequence,
+                vec![(branch, Some("true".to_string()))],
+                prefix,
+                style,
+            )),
+            None => ports.push((branch, Some("true".to_string()))),
+        }
+        match node.child_by_field_name("alternative") {
+            Some(alternative) => ports.extend(self.build_decision(
+                alternative,
+                vec![(branch, Some("false".to_string()))],
+                prefix,
+                style,
+            )),
+            None => ports.push((branch, Some("false".to_string()))),
+        }
+        ports
+    }
+
+    fn build_leaf(
+        &mut self,
+        expr: Node<'_>,
+        pending: Ports,
+        prefix: &str,
+        style: LeafStyle,
+    ) -> Ports {
+        let label = format!("{prefix}{}", collapse(self.text_of(expr)));
+        match style {
+            LeafStyle::Return => {
+                let id = self.add_node(&label, FlowNodeKind::Return, expr);
+                self.attach(&pending, id);
+                self.edge(id, self.exit, None);
+                Vec::new()
+            }
+            LeafStyle::Statement => {
+                let id = self.add_node(&label, FlowNodeKind::Statement, expr);
+                self.attach(&pending, id);
+                vec![(id, None)]
+            }
+        }
+    }
+
+    /// A switch used as a value: each rule's value becomes a leaf labelled
+    /// with `prefix` instead of a statement that falls through.
+    fn build_switch_expression(
+        &mut self,
+        node: Node<'_>,
+        pending: Ports,
+        prefix: &str,
+        style: LeafStyle,
+    ) -> Ports {
+        let subject = strip_outer_parens(self.describe(node.child_by_field_name("condition")));
+        let switch_node = self.add_node(&format!("switch ({subject})"), FlowNodeKind::Switch, node);
+        self.attach(&pending, switch_node);
+
+        let mut ports = Vec::new();
+        let mut has_default = false;
+        if let Some(body) = node.child_by_field_name("body") {
+            let mut cursor = body.walk();
+            for group in body.children(&mut cursor) {
+                if !matches!(group.kind(), "switch_block_statement_group" | "switch_rule") {
+                    continue;
+                }
+                let mut labels = Vec::new();
+                let mut parts = Vec::new();
+                let mut group_cursor = group.walk();
+                for part in group.children(&mut group_cursor) {
+                    if part.kind() == "switch_label" {
+                        labels.push(self.describe(Some(part)));
+                    } else if part.is_named() && !is_comment(part.kind()) {
+                        parts.push(part);
+                    }
+                }
+                if labels.iter().any(|label| label.contains("default")) {
+                    has_default = true;
+                }
+                let mut group_ports = vec![(switch_node, Some(labels.join(" ")))];
+                for part in parts {
+                    if part.kind() == "expression_statement" {
+                        if let Some(value) = first_named_child(part) {
+                            group_ports = self.build_decision(value, group_ports, prefix, style);
+                            continue;
+                        }
+                    } else if part.kind() == "block" {
+                        let mut block_cursor = part.walk();
+                        for child in part.children(&mut block_cursor) {
+                            if !child.is_named() || is_comment(child.kind()) {
+                                continue;
+                            }
+                            if child.kind() == "yield_statement" {
+                                if let Some(value) = first_named_child(child) {
+                                    group_ports =
+                                        self.build_decision(value, group_ports, prefix, style);
+                                }
+                            } else {
+                                group_ports = self.build(child, group_ports);
+                            }
+                        }
+                        continue;
+                    }
+                    group_ports = self.build(part, group_ports);
+                }
+                ports.extend(group_ports);
+            }
+        }
+        if !has_default {
+            ports.push((switch_node, Some("no match".to_string())));
+        }
+        ports
     }
 
     fn build_if(&mut self, node: Node<'_>, pending: Ports) -> Ports {
@@ -432,6 +641,23 @@ impl<'a> FlowBuilder<'a> {
             None => "catch".to_string(),
         }
     }
+}
+
+fn is_comment(kind: &str) -> bool {
+    matches!(kind, "line_comment" | "block_comment")
+}
+
+fn is_decision_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "ternary_expression" | "switch_expression" | "switch_statement"
+    )
+}
+
+fn first_named_child(node: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .find(|child| child.is_named() && !is_comment(child.kind()))
 }
 
 /// Drops one pair of parentheses that wraps the whole expression, so a
@@ -730,6 +956,228 @@ class Main {
             labelled_edges, 3,
             "one edge per case group: {:?}",
             name.edges
+        );
+    }
+
+    fn labels_of(flow: &MethodFlow, kind: FlowNodeKind) -> Vec<String> {
+        flow.nodes
+            .iter()
+            .filter(|node| node.kind == kind)
+            .map(|node| node.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn ternary_in_a_return_is_a_branch_with_two_returns() {
+        let source = r#"
+class Main {
+    String pick(boolean flag) {
+        return flag ? "yes" : "no";
+    }
+}
+"#;
+        let flows = java_flows(source);
+        let flow = &flows[0];
+        let branches = labels_of(flow, FlowNodeKind::Branch);
+        assert_eq!(branches, vec!["return flag ?".to_string()]);
+        let returns = labels_of(flow, FlowNodeKind::Return);
+        assert_eq!(
+            returns,
+            vec!["return \"yes\"".to_string(), "return \"no\"".to_string()]
+        );
+
+        let branch = flow
+            .nodes
+            .iter()
+            .find(|node| node.kind == FlowNodeKind::Branch)
+            .expect("branch node");
+        let true_edge = edge_with_label(flow, "true");
+        let false_edge = edge_with_label(flow, "false");
+        assert_eq!(true_edge.len(), 1);
+        assert_eq!(false_edge.len(), 1);
+        assert_eq!(true_edge[0].from, branch.id);
+        assert_eq!(false_edge[0].from, branch.id);
+        assert_ne!(true_edge[0].to, false_edge[0].to);
+        for (edge, label) in [(true_edge[0], "yes"), (false_edge[0], "no")] {
+            assert!(flow.nodes.iter().any(|node| node.id == edge.to
+                && node.kind == FlowNodeKind::Return
+                && node.label == format!("return \"{label}\"")));
+            assert!(
+                flow.edges
+                    .iter()
+                    .any(|exit_edge| exit_edge.from == edge.to && exit_edge.to == 1),
+                "each ternary return reaches the exit"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_ternary_in_a_local_variable_splits_into_branches() {
+        let source = r#"
+class Main {
+    int grade(int score) {
+        int result = score > 90 ? 1 : score > 50 ? 2 : 3;
+        return result;
+    }
+}
+"#;
+        let flows = java_flows(source);
+        let flow = &flows[0];
+        let branches = labels_of(flow, FlowNodeKind::Branch);
+        assert_eq!(
+            branches,
+            vec![
+                "int result = score > 90 ?".to_string(),
+                "int result = score > 50 ?".to_string(),
+            ]
+        );
+        let statements = labels_of(flow, FlowNodeKind::Statement);
+        for expected in ["int result = 1", "int result = 2", "int result = 3"] {
+            assert!(
+                statements.iter().any(|label| label == expected),
+                "missing statement {expected:?} in {statements:?}"
+            );
+        }
+        assert!(
+            labels_of(flow, FlowNodeKind::Return)
+                .iter()
+                .any(|label| label == "return result"),
+            "the return after the ternary stays a return node"
+        );
+
+        let outer = flow
+            .nodes
+            .iter()
+            .find(|node| node.label == "int result = score > 90 ?")
+            .expect("outer branch");
+        let inner = flow
+            .nodes
+            .iter()
+            .find(|node| node.label == "int result = score > 50 ?")
+            .expect("inner branch");
+        assert!(
+            flow.edges.iter().any(|edge| edge.from == outer.id
+                && edge.to == inner.id
+                && edge.label.as_deref() == Some("false")),
+            "outer false branch leads to the inner ternary: {:?}",
+            flow.edges
+        );
+        // Every leaf assignment continues with the return statement.
+        let return_id = flow
+            .nodes
+            .iter()
+            .find(|node| node.label == "return result")
+            .expect("return node")
+            .id;
+        for label in ["int result = 1", "int result = 2", "int result = 3"] {
+            let id = flow
+                .nodes
+                .iter()
+                .find(|node| node.label == label)
+                .expect("leaf node")
+                .id;
+            assert!(
+                flow.edges
+                    .iter()
+                    .any(|edge| edge.from == id && edge.to == return_id),
+                "leaf {label:?} flows into the return"
+            );
+        }
+    }
+
+    #[test]
+    fn arrow_switch_with_patterns_in_a_return_becomes_a_branch() {
+        let source = r#"
+class Main {
+    String describe(Object value) {
+        return switch (value) {
+            case Integer i when i > 0 -> "positive";
+            case Integer i -> "integer";
+            case null -> "null";
+            default -> "other";
+        };
+    }
+}
+"#;
+        let flows = java_flows(source);
+        let flow = &flows[0];
+        let switch_node = flow
+            .nodes
+            .iter()
+            .find(|node| node.kind == FlowNodeKind::Switch)
+            .unwrap_or_else(|| panic!("switch node in {:?}", flow.nodes));
+        assert_eq!(switch_node.label, "switch (value)");
+
+        let outgoing: Vec<&FlowEdge> = flow
+            .edges
+            .iter()
+            .filter(|edge| edge.from == switch_node.id)
+            .collect();
+        let labels: Vec<&str> = outgoing
+            .iter()
+            .filter_map(|edge| edge.label.as_deref())
+            .collect();
+        for expected in [
+            "case Integer i when i > 0",
+            "case Integer i",
+            "case null",
+            "default",
+        ] {
+            assert!(
+                labels.iter().any(|label| label.starts_with(expected)),
+                "missing switch arm {expected:?} in {labels:?}"
+            );
+        }
+        assert_eq!(outgoing.len(), 4, "one edge per arm: {outgoing:?}");
+        assert!(
+            !labels.contains(&"no match"),
+            "a default arm covers every value"
+        );
+
+        let returns = labels_of(flow, FlowNodeKind::Return);
+        for expected in [
+            "return \"positive\"",
+            "return \"integer\"",
+            "return \"null\"",
+            "return \"other\"",
+        ] {
+            assert!(
+                returns.iter().any(|label| label == expected),
+                "missing return {expected:?} in {returns:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nullable_default_switch_expression_has_no_no_match_edge() {
+        let source = r#"
+class Main {
+    String label(Object value) {
+        return switch (value) {
+            case String s -> "text";
+            case null, default -> "other";
+        };
+    }
+}
+"#;
+        let flows = java_flows(source);
+        let flow = &flows[0];
+        let switch_node = flow
+            .nodes
+            .iter()
+            .find(|node| node.kind == FlowNodeKind::Switch)
+            .expect("switch node");
+        let labels: Vec<&str> = flow
+            .edges
+            .iter()
+            .filter(|edge| edge.from == switch_node.id)
+            .filter_map(|edge| edge.label.as_deref())
+            .collect();
+        assert!(labels.iter().any(|label| label.contains("case String s")));
+        assert!(labels.iter().any(|label| label.contains("default")));
+        assert!(
+            !labels.contains(&"no match"),
+            "case null, default covers the rest: {labels:?}"
         );
     }
 }
