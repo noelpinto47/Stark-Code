@@ -176,9 +176,15 @@ impl std::error::Error for JavaPackageError {
     }
 }
 
+/// Compile `source_files` with the bundled helper and return the collected
+/// diagnostics and class output. When `source_path` is set, javac resolves
+/// referenced types from that directory tree (implicit compilation), so files
+/// imported from elsewhere in the workspace compile together with the active
+/// one without compiling unrelated broken files.
 pub fn compile_sources_with_java(
     java: &str,
     source_files: &[PathBuf],
+    source_path: Option<&Path>,
 ) -> Result<CompilationOutput, JavaPackageError> {
     let temp_dir = tempfile::tempdir()?;
     let helper_path = temp_dir.path().join("Helper.java");
@@ -188,8 +194,9 @@ pub fn compile_sources_with_java(
 
     let output = Command::new(java)
         .arg(helper_path)
-        .args(source_files)
         .arg(&output_dir)
+        .arg(source_path.unwrap_or_else(|| Path::new("")))
+        .args(source_files)
         .output()?;
 
     Ok(CompilationOutput {
@@ -1108,7 +1115,7 @@ mod tests {
         )
         .expect("write valid Java source");
 
-        let output = super::compile_sources_with_java(java, &[source])
+        let output = super::compile_sources_with_java(java, &[source], None)
             .expect("invoke bundled compiler helper");
 
         assert!(output.status.success(), "{}", output.stderr);
@@ -1131,7 +1138,7 @@ mod tests {
         )
         .expect("write invalid Java source");
 
-        let output = super::compile_sources_with_java(java, &[source])
+        let output = super::compile_sources_with_java(java, &[source], None)
             .expect("invoke bundled compiler helper");
         let diagnostics = output.stdout.lines().collect::<Vec<_>>();
 
@@ -1141,5 +1148,82 @@ mod tests {
         assert!(diagnostics[0].contains("\"line\":1"));
         assert!(diagnostics[0].contains("\"severity\":\"ERROR\""));
         assert!(!output.output_dir.join("Broken.class").exists());
+    }
+
+    #[test]
+    fn source_path_compiles_referenced_workspace_sources() {
+        let package = JavaPackage::default();
+        let Some(java) = package.active_pin.as_deref() else {
+            return;
+        };
+        let root = tempfile::tempdir().expect("create workspace");
+        let lib_dir = root.path().join("lib");
+        fs::create_dir(&lib_dir).expect("create lib directory");
+        fs::write(
+            lib_dir.join("Echo.java"),
+            "package lib;\n\npublic class Echo {\n    public static String say() { return \"hi\"; }\n}\n",
+        )
+        .expect("write library source");
+        let main = root.path().join("Main.java");
+        fs::write(
+            &main,
+            "import lib.Echo;\n\npublic class Main {\n    public static void main(String[] args) { System.out.println(Echo.say()); }\n}\n",
+        )
+        .expect("write main source");
+
+        let without_source_path =
+            super::compile_sources_with_java(java, std::slice::from_ref(&main), None)
+                .expect("invoke bundled compiler helper");
+        let without_source_path_diagnostics =
+            super::parse_diagnostics(&without_source_path.stdout).expect("valid diagnostics");
+        assert!(
+            without_source_path_diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == "ERROR"
+                    && diagnostic.file.ends_with("Main.java")),
+            "Main.java should not compile without a source path: {}",
+            without_source_path.stdout
+        );
+        assert!(!without_source_path.output_dir.join("Main.class").exists());
+
+        let with_source_path =
+            super::compile_sources_with_java(java, std::slice::from_ref(&main), Some(root.path()))
+                .expect("invoke bundled compiler helper");
+        assert!(
+            with_source_path.status.success(),
+            "{}",
+            with_source_path.stdout
+        );
+        assert!(with_source_path.output_dir.join("Main.class").is_file());
+        assert!(
+            with_source_path
+                .output_dir
+                .join("lib")
+                .join("Echo.class")
+                .is_file()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn helper_json_escapes_file_paths_with_special_characters() {
+        let package = JavaPackage::default();
+        let Some(java) = package.active_pin.as_deref() else {
+            return;
+        };
+        let root = tempfile::tempdir().expect("create workspace");
+        let odd_dir = root.path().join("weird\\dir\"name");
+        fs::create_dir(&odd_dir).expect("create odd directory");
+        let broken = odd_dir.join("Broken.java");
+        fs::write(&broken, "class Broken { void x( }\n").expect("write broken source");
+
+        let output = super::compile_sources_with_java(java, std::slice::from_ref(&broken), None)
+            .expect("invoke bundled compiler helper");
+        let diagnostics =
+            super::parse_diagnostics(&output.stdout).expect("diagnostics stay valid JSON");
+
+        assert!(!diagnostics.is_empty(), "{}", output.stdout);
+        assert_eq!(std::path::Path::new(&diagnostics[0].file), broken.as_path());
+        assert_eq!(diagnostics[0].severity, "ERROR");
     }
 }

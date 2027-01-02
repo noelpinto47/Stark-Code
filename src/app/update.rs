@@ -845,11 +845,16 @@ pub fn update(app: &mut AppState, message: Message) -> Task<Message> {
             app.show_panel = true;
             app.active_panel = PanelTab::Problems;
             app.status_message = Some(format!("Compiling {}", path.display()));
+            let source_path = app.workspace_root.clone();
             Task::perform(
                 async move {
                     let compiler = java.clone();
                     let compilation = tokio::task::spawn_blocking(move || {
-                        compile_sources_with_java(&compiler, std::slice::from_ref(&path))
+                        compile_sources_with_java(
+                            &compiler,
+                            std::slice::from_ref(&path),
+                            source_path.as_deref(),
+                        )
                     })
                     .await
                     .map_err(|error| error.to_string())?
@@ -2111,8 +2116,9 @@ mod tests {
             "public class Broken { public static void main(String[] args) { int value = ; } }\n",
         )
         .expect("write invalid Java source");
-        let failed_compile = compile_sources_with_java(&java, std::slice::from_ref(&broken_source))
-            .expect("compile invalid Java source");
+        let failed_compile =
+            compile_sources_with_java(&java, std::slice::from_ref(&broken_source), None)
+                .expect("compile invalid Java source");
         let diagnostics =
             parse_diagnostics(&failed_compile.stdout).expect("parse compiler diagnostics");
 
@@ -2148,8 +2154,8 @@ mod tests {
             "public class Main { public static void main(String[] args) { System.out.println(\"run output\"); } }\n",
         )
         .expect("write valid Java source");
-        let successful_compile =
-            compile_sources_with_java(&java, &[valid_source]).expect("compile valid Java source");
+        let successful_compile = compile_sources_with_java(&java, &[valid_source], None)
+            .expect("compile valid Java source");
         let diagnostics =
             parse_diagnostics(&successful_compile.stdout).expect("parse compiler diagnostics");
         let task = update(

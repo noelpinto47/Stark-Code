@@ -527,7 +527,8 @@ mod tests {
             "public class Main { public static void main(String[] args) throws Exception { System.out.println(\"first\"); Thread.sleep(1600L); System.err.println(\"second\"); } }\n",
         )
         .expect("write Java source");
-        let compilation = compile_sources_with_java(&java, &[source]).expect("compile Java source");
+        let compilation =
+            compile_sources_with_java(&java, &[source], None).expect("compile Java source");
         assert!(compilation.status.success(), "{}", compilation.stderr);
         assert!(compilation.stdout.is_empty(), "{}", compilation.stdout);
         assert!(compilation.output_dir.join("Main.class").is_file());
